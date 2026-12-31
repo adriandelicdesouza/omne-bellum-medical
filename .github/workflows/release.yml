@@ -1,6 +1,6 @@
 name: Build and release
 
-# A new config/version on main publishes a release with a Windows on Arm build. Other pushes only test and build.
+# A new config/version on main publishes a release with Windows builds (x86_64 and Arm). Other pushes only test and build.
 on:
   push:
     branches: [main]
@@ -30,7 +30,7 @@ jobs:
           echo "$GODOT_TEMPLATES_SHA512  /tmp/templates.zip" | sha512sum -c -
           mkdir -p "$HOME/godot" "$templates"
           unzip -q /tmp/godot.zip -d "$HOME/godot"
-          unzip -qj /tmp/templates.zip templates/version.txt 'templates/windows_*_arm64*' templates/linux_release.x86_64 -d "$templates"
+          unzip -qj /tmp/templates.zip templates/version.txt 'templates/windows_*_arm64*' 'templates/windows_*_x86_64*' templates/linux_release.x86_64 -d "$templates"
           chmod +x "$HOME/godot/$editor"
           echo "GODOT_BIN=$HOME/godot/$editor" >> "$GITHUB_ENV"
       - name: Test and build

@@ -35,4 +35,4 @@ Tests: `godot --headless --import`, then `godot --headless -s tests/run_tests.gd
 ## Releases
 
 Raise `config/version` in `project.godot`, add `docs/releases/v<version>.md` and push to `main`. The workflow
-tests, builds for Windows on Arm and publishes.
+tests, builds for Windows (x86_64 and Arm) and publishes.
