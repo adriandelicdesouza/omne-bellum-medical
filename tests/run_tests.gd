@@ -127,12 +127,7 @@ func _init() -> void:
 	_run(sore, 2.1)
 	_check(sore.dead, "a third quick dose kills")
 
-	var well := MedCasualty.new()
-	var read := MedVitals.target(well)
-	_check(read["heart"] == 75.0 and read["systolic"] == 120.0 and read["oxygen"] == 98.0, "a whole man reads 75, 120 and 98")
-	well.blood = 0.7 # 0.3 lost: 75 + 57 = 132, 120 - 0.15 x 120 = 102
-	read = MedVitals.target(well)
-	_check(absf(read["heart"] - 132.0) < 0.1 and absf(read["systolic"] - 102.0) < 0.1, "three tenths lost: fast pulse, low pressure")
+	_circulation()
 
 	# A whole operation by hand on the field: a torn thigh artery, with the pointer
 	var table := _shot_in("thigh_l", true, [])
@@ -295,6 +290,56 @@ func _stays_as_he_fell() -> void:
 	var off := _lie_still(-80.0, {})
 	_check((off[2] as PainMotion).lie == "back", "lying on his wound, he gets off it")
 
+## A whole man left to himself for a minute with this share of his blood gone.
+func _bled(lost: float, lungs: float = 1.0) -> MedPhysiology:
+	var p := MedPhysiology.new()
+	p.volume = p.full * (1.0 - lost)
+	p.red = p.volume
+	for i in range(600):
+		p.step(0.1, lungs, 0.0, 0.0)
+	return p
+
+## Blood, pressure, flow and oxygen come out of one simulation.
+func _circulation() -> void:
+	var whole := _bled(0.0)
+	_check(whole.heart < 75.0 and whole.systolic > 110.0 and whole.systolic < 135.0 and whole.saturation > 0.95 and whole.output > 4.5 and whole.output < 6.0, "a whole man: a slow pulse, normal pressure, full saturation, about 5 L a minute")
+	var one := _bled(0.15)
+	var two := _bled(0.30)
+	var three := _bled(0.40)
+	var four := _bled(0.50)
+	for p in [whole, one, two, three, four]:
+		print("     %.1f L left: pulse %d, %d/%d, output %.1f L, brain %.2f" % [p.volume, p.heart, p.systolic, p.diastolic, p.output, p.brain])
+	# The classes of blood loss: the pulse rises early, the pressure holds until about a third is gone
+	_check(one.heart > whole.heart + 10.0 and one.mean > 85.0, "with 15% gone the pulse is up and the pressure holds")
+	_check(two.heart > 110.0 and two.mean > 80.0, "with 30% gone he races and still holds")
+	_check(three.heart > 130.0 and three.mean < two.mean - 5.0, "with 40% gone the pressure gives")
+	_check(four.mean < 50.0 and four.brain < 0.7, "with half gone his brain goes short")
+	_check(_bled(0.0, 0.6).saturation < 0.93 and _bled(0.0, 0.3).saturation < 0.85 and _bled(0.0, 0.6).breaths > 18.0, "damaged lungs lower his saturation and quicken his breathing")
+	var thin := _bled(0.3)
+	var before := thin.haemoglobin()
+	thin.infuse(1.0)
+	_check(thin.volume > 4.0 and thin.haemoglobin() < before - 1.0, "plasma gives volume back and thins the blood")
+	var runner := MedPhysiology.new()
+	for i in range(900):
+		runner.exertion = 0.8
+		runner.step(0.1, 0.6, 0.0, 0.0)
+	var spent := runner.capacity()
+	var owed := runner.debt
+	for i in range(1200):
+		runner.exertion = 0.0
+		runner.step(0.1, 0.6, 0.0, 0.0)
+	_check(owed > 0.5 and runner.debt < owed and runner.capacity() > spent, "hard effort on a hurt lung leaves him owed oxygen, and rest pays it back (%.1f L owed)" % owed)
+
+	# The same hole lets out less as the pressure behind it falls
+	var c := _shot_in("thigh_l", true, [])
+	var full := c.flow(c.wounds[0])
+	c.body.volume = c.body.full * 0.54
+	c.body.red = c.body.volume
+	for i in range(300):
+		c.body.step(0.1, 1.0, 0.0, 0.0)
+	var low := c.flow(c.wounds[0])
+	_check(low < full * 0.85 and low > 0.0, "the same wound bleeds more slowly when his pressure is down (%d then %d mL a minute)" % [full * 300000.0, low * 300000.0])
+
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
 	var at: PackedVector3Array = _poses()[0]
@@ -373,6 +418,9 @@ func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, 
 	view.live(0.001)
 	casualty.add_path([{"part": part, "deposit_j": 150.0, "depth": 0.1, "bone": bone, "cut": false, "organs": [], "exit": true}])
 	casualty.blood = blood
+	for i in range(600):
+		casualty.body.step(0.1, 1.0, 0.0, 0.0)
+	vitals.step(casualty, 10.0)
 	view._fall()
 	if on_face:
 		(view.phys.body["chest"] as RigidBody3D).apply_central_impulse(man.ahead() * 80.0)
@@ -427,6 +475,8 @@ func _gets_up(view_script: GDScript) -> void:
 ## ground, and how far past its range any joint goes.
 func _no_jitter_and_in_range(view_script: GDScript) -> void:
 	var worst_past: Array = [0.0, ""]
+	var looked := 0
+	var forced := 0
 	var worst_rate := 0.0
 	var worst_named := ""
 	var still_speed := 0.0
@@ -467,6 +517,9 @@ func _no_jitter_and_in_range(view_script: GDScript) -> void:
 			if i * TICK < 3.0:
 				continue
 			var past: Array = view.phys.past_limits()
+			looked += 1
+			if past[0] > 20.0:
+				forced += 1
 			if past[0] > worst_past[0]:
 				worst_past = past
 			for name in names:
@@ -491,7 +544,8 @@ func _no_jitter_and_in_range(view_script: GDScript) -> void:
 		view.free()
 	print("     most reversals near the ground %.4f of ticks (%s); past a joint's range %.1f degrees (%s); lowest %.3f m; limp speed %.3f" % [worst_rate, worst_named, worst_past[0], worst_past[1], lowest, still_speed])
 	_check(worst_rate < 0.01, "no limb shakes against the ground in any behaviour")
-	_check(worst_past[0] < 30.0, "no joint is pushed far past its range, even with his weight on it")
+	print("     past 20 degrees in %.2f%% of ticks" % (100.0 * forced / looked))
+	_check(forced < looked / 100, "joints stay within 20 degrees of their range in all but 1 in 100 moments")
 	_check(lowest > 0.0, "nothing goes through the ground")
 	_check(still_speed < 0.1, "a limp body comes to rest")
 

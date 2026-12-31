@@ -8,10 +8,9 @@ enum { BASIC, STANDARD, ELABORATE } ## The game's `medical_realism_level`.
 enum { FIT, HURT, DOWN, DEAD }
 enum Kind { FLESH, LIMB_ARTERY, JUNCTION_ARTERY, TRUNK_ARTERY, INTERNAL }
 
-## Shares of his blood. He passes out when about four tenths are gone and dies past a half (the advanced
-## trauma life support classes put the worst, class IV, at over 40% lost). Each man differs a little.
+## Shares of his blood by which the classes of blood loss are told (advanced trauma life support puts the
+## worst, class IV, at over 40% lost). What actually happens to him comes from MedPhysiology.
 const FAINT_BLOOD: float = 0.60
-const DEAD_BLOOD: float = 0.45
 ## Share of his blood a second that torn flesh loses at full pressure, and what a cut vessel adds. assumption:
 ## set so that an untreated cut thigh artery drops him in two to four minutes and kills in five to ten, and a
 ## torn aorta or heart in a minute or two. See docs/blood_loss.md.
@@ -50,7 +49,14 @@ const WRONG_SHOCK: float = 0.1
 const UNNUMBED_SHOCK: float = 0.15 ## Cutting a man who has had nothing for the pain.
 
 var level: int = ELABORATE
-var blood: float = 1.0
+var body: MedPhysiology ## His circulation and breathing.
+## Share of his own red blood still in him, 1 for a whole man. Setting it sets his volume to match.
+var blood: float:
+	get:
+		return body.red / body.full
+	set(share):
+		body.red = clampf(share, 0.0, 1.0) * body.full
+		body.volume = body.red
 var shock: float = 0.0
 var pain: float = 0.0
 var dead: bool = false
@@ -73,16 +79,14 @@ var tolerance: float = 0.0 ## This man against the usual one, -1 to 1: what bloo
 func _init(seed_value: int = 1) -> void:
 	_rng.seed = seed_value
 	tolerance = _rng.randf_range(-1.0, 1.0)
+	body = MedPhysiology.new(5.0 + tolerance * 0.5) # about 70 mL a kilogram
 
 func faint_blood() -> float:
 	return FAINT_BLOOD - tolerance * 0.04
 
-func dead_blood() -> float:
-	return DEAD_BLOOD - tolerance * 0.03
-
-## How hard his heart still drives blood out of a wound, against a whole man.
+## The mean pressure in his arteries against a resting man's.
 func pressure() -> float:
-	return clampf((blood - 0.40) / 0.45, 0.15, 1.0)
+	return body.mean / MedPhysiology.MAP_REST
 
 static func zone(part: String) -> String:
 	if part == "head":
@@ -197,28 +201,46 @@ func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictio
 	events.append(["hit", part, clampf(energy_j / 300.0, 0.1, 1.0)])
 	return w
 
-## What a wound loses now, after what has been done for it.
+## What sort of vessels a wound bleeds from, which sets how its flow goes with pressure.
+static func vessel(w: Dictionary) -> String:
+	if w["cut"] or "heart" in w["organs"]:
+		return "artery"
+	if _soft(w) or "lung" in w["organs"]:
+		return "organ"
+	return "capillary"
+
+## What a wound loses now, as a share of his blood a second. `bleed` is what its opening lets through at a
+## resting man's pressure; what is pressing on it and the pressure behind it set what comes out.
 func flow(w: Dictionary) -> float:
-	# What the wound would lose at full pressure, less what has clotted, by what his heart still drives
-	var rate: float = float(w["bleed"]) * (1.0 - float(w.get("clot", 0.0))) * pressure()
 	var k := kind(w)
-	if w["clamped"] or repaired(w):
+	if w["clamped"] or repaired(w) or (w["tied"] and zone(w["part"]) in ["arm", "leg"]): # a tight strap shuts the artery
 		return 0.0
-	if w["tied"]:
-		rate *= 0.06
+	var rate: float = float(w["bleed"]) * (1.0 - float(w.get("clot", 0.0)))
+	var outside := 0.0 # mmHg pressing on the opening
 	if w["packed"]:
-		rate *= 0.25 if k == Kind.TRUNK_ARTERY else 0.0
+		if k != Kind.TRUNK_ARTERY:
+			return 0.0
+		rate *= 0.25
 	if w["dressed"]:
 		if level == BASIC:
 			return 0.0
 		match k:
-			Kind.FLESH: return 0.0
-			Kind.LIMB_ARTERY: rate *= 0.5
-			Kind.INTERNAL: rate = maxf(rate * 0.5, minf(rate, 0.001))
+			Kind.FLESH: outside = 40.0 # more than the pressure in small vessels
+			Kind.LIMB_ARTERY: # it slows it; it cannot shut an artery
+				outside = 20.0
+				rate *= 0.7
+			Kind.INTERNAL: rate *= 0.6 # a dressing hardly reaches inside
 			_:
 				if level == STANDARD: # no packing at this level
 					return 0.0
-	return rate
+	if w.get("blunt", false): # into a closed space: what is torn inside
+		return rate * body.push("organ")
+	return rate * body.push(vessel(w), outside)
+
+## The wound's opening as an area, mm2: from Bernoulli's orifice flow at a resting man's pressure.
+func opening_mm2(w: Dictionary) -> float:
+	var speed := sqrt(2.0 * MedPhysiology.MAP_REST * 133.3 / 1060.0) # m/s; 1060 kg/m3 is blood
+	return float(w["bleed"]) * body.full / 1000.0 / (0.7 * speed) * 1.0e6
 
 func bleeding() -> float:
 	var sum := 0.0
@@ -229,7 +251,7 @@ func bleeding() -> float:
 ## Coming upright after losing blood can drop him again. Returns whether it did. assumption: with more than
 ## this lost, his heart cannot keep his head supplied for a while.
 func stood_up() -> bool:
-	if blood >= faint_blood() + 0.17:
+	if body.volume >= body.full * 0.77:
 		return false
 	out_until = maxf(out_until, time + 15.0)
 	return true
@@ -237,7 +259,7 @@ func stood_up() -> bool:
 func condition() -> int:
 	if dead:
 		return DEAD
-	if blood < faint_blood() or shock > 1.0 or breath < BREATH_DOWN or time < out_until:
+	if body.brain < 0.45 or shock > 1.0 or time < out_until:
 		return DOWN
 	return FIT if wounds.is_empty() else HURT
 
@@ -251,15 +273,14 @@ func step(dt: float) -> void:
 		w["lost"] = float(w.get("lost", 0.0)) + out * dt
 		# Small bleeds clot; a fast one washes the clot away
 		if out > 0.0 and out < CLOTS_BELOW and not w["cut"]: # a cut artery does not stop by itself
-			w["clot"] = minf(1.0, float(w.get("clot", 0.0)) + dt / CLOT_SEC * (2.0 if w["dressed"] else 1.0))
-	blood -= lost * dt
+			var slow := 3.0 if kind(w) == Kind.INTERNAL else 1.0 # nothing presses on an organ
+			w["clot"] = minf(1.0, float(w.get("clot", 0.0)) + dt / (CLOT_SEC * slow) * (2.0 if w["dressed"] else 1.0))
+	body.bleed(lost * body.full * dt)
 	for w in wounds:
 		if w.has("pool") and w["bleed"] > 0.0:
 			w["pool"] = float(w["pool"]) - flow(w) * dt
 			if w["pool"] <= 0.0:
 				w["bleed"] = 0.0
-	if lost <= 0.0:
-		blood = minf(1.0, blood + dt * 0.0006)
 	shock = maxf(0.0, shock - dt * 0.035)
 	pain = maxf(0.12 * minf(3.0, wounds.size()) * (1.0 - morphine) if lost > 0.0 else 0.0, pain - dt * 0.008)
 	time += dt
@@ -271,7 +292,12 @@ func step(dt: float) -> void:
 		breath = minf(1.0, breath + BREATH_BACK * dt)
 	bruised_lung = maxf(0.0, bruised_lung - dt / 900.0)
 	breath = minf(breath, 1.0 - bruised_lung * 0.55)
-	if blood < dead_blood() or breath <= 0.0:
+	var left := dt
+	while left > 0.0: # short steps, so that a long one does not overshoot
+		var piece := minf(0.25, left)
+		body.step(piece, breath, pain, morphine)
+		left -= piece
+	if body.injury >= 1.0:
 		_die()
 		return
 	if not action.is_empty():
@@ -290,7 +316,7 @@ func _finish() -> void:
 	events.append(["done", what])
 	match what:
 		"seal": w["sealed"] = true
-		"plasma": blood = minf(1.0, blood + 0.30)
+		"plasma": body.infuse(1.0) # a litre: volume back, but it carries no oxygen
 		"morphine": _dose()
 		"bandage": w["dressed"] = true
 		"tourniquet": w["tied"] = true
@@ -374,7 +400,7 @@ func perform(what: String, w: Dictionary, botched: float = 0.0) -> String:
 func hurt(how_much: float) -> void:
 	if how_much <= 0.0:
 		return
-	blood -= WRONG_BLOOD * how_much
+	body.bleed(WRONG_BLOOD * how_much * body.full)
 	shock += WRONG_SHOCK * how_much
 	events.append(["hurt", how_much])
 
@@ -450,7 +476,7 @@ func clear() -> void:
 	bruised_lung = 0.0
 	_doses.clear()
 	events.clear()
-	blood = 1.0
+	body.reset()
 	shock = 0.0
 	pain = 0.0
 	dead = false

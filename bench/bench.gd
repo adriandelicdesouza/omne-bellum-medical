@@ -479,7 +479,7 @@ func _colour_inside() -> void:
 
 func _write() -> void:
 	var lines: PackedStringArray = [last, vitals.words(casualty),
-		"Blood %d%%   losing %.1f%% a second%s" % [roundi(casualty.blood * 100.0), casualty.bleeding() * 100.0, "" if casualty.action.is_empty() else "   treating: %.0f s" % ceilf(float(casualty.action.get("left", 0.0)))]]
+		"Blood %.1f L, lost %.1f L, losing %d mL a minute   Hb %.1f%s" % [casualty.body.volume, casualty.body.full - casualty.body.red, roundi(casualty.bleeding() * casualty.body.full * 60000.0), casualty.body.haemoglobin(), "" if casualty.action.is_empty() else "   treating: %.0f s" % ceilf(float(casualty.action.get("left", 0.0)))]]
 	if view.rising != "":
 		lines.append({"look": "He is looking round and drawing his limbs in: he means to get up.", "test": "He is trying his weight.",
 			"gather": "Getting up: onto hands and knees.", "kneel": "Getting up: one knee.", "crouch": "Getting up: rising.", "stand": "Getting up: straightening."}[view.rising])

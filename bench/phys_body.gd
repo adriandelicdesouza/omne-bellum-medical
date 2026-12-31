@@ -28,11 +28,11 @@ const NEUTRAL: Dictionary = {
 ## Each part's solid shapes, as capsules in the rest pose: [from, to, radius].
 const SOLID: Dictionary = {
 	"hips": [[Vector3(-0.07, 1.05, 0.005), Vector3(0.058, 1.05, 0.005), 0.115]],
-	"chest": [[Vector3(-0.066, 1.21, 0.005), Vector3(-0.066, 1.35, 0.005), 0.12], [Vector3(0.054, 1.21, 0.005), Vector3(0.054, 1.35, 0.005), 0.12]],
+	"chest": [[Vector3(-0.038, 1.21, 0.005), Vector3(-0.038, 1.33, 0.005), 0.118], [Vector3(0.026, 1.21, 0.005), Vector3(0.026, 1.33, 0.005), 0.118]],
 	"head": [[Vector3(-0.006, 1.575, -0.02), Vector3(-0.006, 1.615, -0.02), 0.09], [Vector3(-0.006, 1.46, -0.005), Vector3(-0.006, 1.53, -0.015), 0.058]],
-	"uarm_l": [[Vector3(-0.188, 1.35, 0.002), Vector3(-0.205, 1.17, 0.004), 0.048]],
+	"uarm_l": [[Vector3(-0.194, 1.31, 0.002), Vector3(-0.206, 1.17, 0.004), 0.042]],
 	"farm_l": [[Vector3(-0.209, 1.135, 0.004), Vector3(-0.225, 0.91, 0.001), 0.04], [Vector3(-0.228, 0.87, 0.0), Vector3(-0.232, 0.81, 0.0), 0.028]],
-	"uarm_r": [[Vector3(0.176, 1.35, 0.002), Vector3(0.193, 1.17, 0.004), 0.048]],
+	"uarm_r": [[Vector3(0.182, 1.31, 0.002), Vector3(0.194, 1.17, 0.004), 0.042]],
 	"farm_r": [[Vector3(0.197, 1.135, 0.004), Vector3(0.213, 0.91, 0.001), 0.04], [Vector3(0.216, 0.87, 0.0), Vector3(0.220, 0.81, 0.0), 0.028]],
 	"thigh_l": [[Vector3(-0.078, 0.93, 0.0), Vector3(-0.096, 0.59, -0.006), 0.075]],
 	"shin_l": [[Vector3(-0.098, 0.53, -0.006), Vector3(-0.108, 0.15, 0.0), 0.053]],
@@ -61,6 +61,7 @@ const QUICK: float = 9.0 ## How fast a muscle closes on its angle, radians a sec
 const FASTEST: float = 7.0 ## The fastest a joint is driven, radians a second.
 const HARD: float = 9.0 ## QUICK for a ligament at the end of a range,
 const LIGAMENT: float = 2.5 ## and how many times the muscle's strength it resists with.
+const SHOULDER_HOLD: float = 90.0 ## Newton metres for each radian past the range.
 const HINGES: Array[String] = ["farm_l", "farm_r", "shin_l", "shin_r"]
 ## What flesh alone resists when the muscle is not working, newton metres.
 const SLACK: Dictionary = {"chest": 8.0, "head": 1.5, "uarm_l": 1.0, "uarm_r": 1.0, "farm_l": 0.6, "farm_r": 0.6,
@@ -152,6 +153,8 @@ func build(floor_y: float) -> void:
 		add_child(joint)
 		joint.node_a = joint.get_path_to(body[PARTS[name][0]])
 		joint.node_b = joint.get_path_to(body[name])
+		if name.begins_with("uarm"): # an upper arm does not pass through the chest it hangs from
+			joint.exclude_nodes_from_collision = false
 
 static func _rough() -> PhysicsMaterial:
 	var m := PhysicsMaterial.new()
@@ -252,6 +255,11 @@ func drive() -> void:
 		var stop := _ligament(name)
 		if stop != Vector3.ZERO:
 			rate = (stop * HARD).limit_length(FASTEST)
+			if name.begins_with("uarm"): # the shoulder has muscle and bone behind it as well
+				var parent: RigidBody3D = body[PARTS[name][0]]
+				var spring := parent.global_basis.orthonormalized() * stop * SHOULDER_HOLD
+				(body[name] as RigidBody3D).apply_torque(spring)
+				parent.apply_torque(-spring)
 			force = float(STRONG[name]) * LIGAMENT * (2.0 if name.begins_with("uarm") else 1.0)
 		if name in HINGES:
 			var hinge: HingeJoint3D = _joints[name]

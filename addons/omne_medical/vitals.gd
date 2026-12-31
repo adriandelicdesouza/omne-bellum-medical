@@ -1,8 +1,7 @@
 class_name MedVitals
 extends RefCounted
-## What a monitor on him would read, worked out from his record, and how awake he is. The curves are
-## assumptions shaped on the usual course of blood loss: the heart speeds up first, the pressure holds and
-## then drops after about three tenths of the blood is gone.
+## What a monitor on him would read, and how awake he is: both straight from his circulation and breathing
+## (MedPhysiology), with only the short lag a monitor has.
 
 enum Mind { ALERT, CONFUSED, PAIN_ONLY, UNRESPONSIVE, DEAD }
 
@@ -13,27 +12,21 @@ var oxygen: float = 98.0 ## Per cent of saturation.
 var breaths: float = 14.0 ## A minute.
 var mind: Mind = Mind.ALERT
 
-## Where the readings are heading. They ease there, as a body does.
+## What his body is doing this moment.
 static func target(c: MedCasualty) -> Dictionary:
 	if c.dead:
-		return {"heart": 0.0, "systolic": 0.0, "oxygen": 0.0, "breaths": 0.0}
-	var lost := 1.0 - c.blood
-	var heart_now := 75.0 + lost * 190.0 + c.pain * 30.0 + minf(c.shock, 1.5) * 10.0 - c.morphine * 8.0
-	if c.blood < 0.55:
-		heart_now = lerpf(35.0, heart_now, clampf((c.blood - MedCasualty.DEAD_BLOOD) / 0.1, 0.0, 1.0))
-	var pressure := 120.0 - maxf(0.0, lost - 0.15) * 120.0 - maxf(0.0, lost - 0.30) * 220.0
-	var oxygen_now := 98.0 - (1.0 - c.breath) * 40.0 - maxf(0.0, lost - 0.3) * 60.0
-	var breaths_now := 14.0 + lost * 45.0 + (1.0 - c.breath) * 18.0 + c.pain * 8.0 - c.morphine * 5.0
-	return {"heart": heart_now, "systolic": maxf(0.0, pressure), "oxygen": clampf(oxygen_now, 0.0, 100.0), "breaths": breaths_now}
+		return {"heart": 0.0, "systolic": 0.0, "diastolic": 0.0, "oxygen": 0.0, "breaths": 0.0}
+	var b := c.body
+	return {"heart": b.heart, "systolic": b.systolic, "diastolic": b.diastolic, "oxygen": b.saturation * 100.0, "breaths": b.breaths}
 
 func step(c: MedCasualty, dt: float) -> void:
 	var to := target(c)
-	var ease := 1.0 - exp(-dt / 2.0)
+	var ease := 1.0 - exp(-dt / 1.5)
 	if c.dead:
 		ease = 1.0
 	heart = lerpf(heart, to["heart"], ease)
 	systolic = lerpf(systolic, to["systolic"], ease)
-	diastolic = systolic * 0.66
+	diastolic = lerpf(diastolic, to["diastolic"], ease)
 	oxygen = lerpf(oxygen, to["oxygen"], ease)
 	breaths = lerpf(breaths, to["breaths"], ease)
 	mind = mind_of(c)
@@ -43,9 +36,9 @@ static func mind_of(c: MedCasualty) -> Mind:
 		return Mind.DEAD
 	if c.condition() == MedCasualty.DOWN:
 		return Mind.UNRESPONSIVE
-	if c.blood < c.faint_blood() + 0.05:
+	if c.body.brain < 0.65:
 		return Mind.PAIN_ONLY
-	if c.blood < c.faint_blood() + 0.12 or target(c)["oxygen"] < 88.0:
+	if c.body.brain < 0.85 or c.body.volume < c.body.full * 0.68:
 		return Mind.CONFUSED
 	return Mind.ALERT
 
@@ -86,7 +79,7 @@ static func can_stand(c: MedCasualty) -> bool:
 	for w in c.wounds:
 		if not MedCasualty.repaired(w) and (w["bone"] and (MedCasualty.zone(w["part"]) == "leg" or w["part"] in ["lower_torso", "groin"]) or "spine" in w["organs"]):
 			return false
-	return c.blood >= c.faint_blood() + 0.07 and c.pain * (1.0 - c.morphine * 0.85) < 0.5 and c.breath > 0.6
+	return c.body.volume >= c.body.full * 0.68 and c.pain * (1.0 - c.morphine * 0.85) < 0.5 and c.body.saturation > 0.82
 
 static func open_leg(c: MedCasualty) -> bool:
 	return c.wounds.any(func(w: Dictionary) -> bool: return w["bone"] and MedCasualty.zone(w["part"]) == "leg" and not MedCasualty.repaired(w))

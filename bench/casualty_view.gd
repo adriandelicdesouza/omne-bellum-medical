@@ -227,9 +227,20 @@ func live(delta: float) -> void:
 				casualty.stood_up()
 	else:
 		_on_the_ground(delta, awake)
+	casualty.body.exertion = _effort()
 	_draw_body()
 	for b in _bands:
 		(b[0] as MeshInstance3D).global_transform = _bone(b[1]) * (b[2] as Transform3D)
+
+## How hard his muscles are working, 0 lying still to 1 all out.
+func _effort() -> float:
+	if casualty.dead or vitals.mind >= MedVitals.Mind.UNRESPONSIVE:
+		return 0.0
+	if phys == null:
+		return 0.1 # standing
+	if rising != "":
+		return 0.45
+	return 0.0 if motion == null else 0.25 * motion.effort
 
 ## How much it hurts just now.
 func _pain() -> float:
@@ -248,7 +259,7 @@ func _wound_spot(w: Dictionary) -> Vector3:
 ## On his feet: what pain and blows add to the pose.
 func _react(awake: bool) -> void:
 	var pain := _pain()
-	var sick := clampf((1.0 - casualty.blood) * 2.5, 0.0, 1.0)
+	var sick := clampf((1.0 - casualty.body.volume / casualty.body.full) * 2.5, 0.0, 1.0)
 	var sore := _sore()
 	var bow := pain * 0.45 + sick * 0.25
 	if not sore.is_empty() and MedCasualty.zone(sore["part"]) == "leg":
@@ -394,12 +405,12 @@ func _lying() -> String:
 		return "front"
 	return "left" if (_turned[HIPS] * Vector3.RIGHT).y > 0.0 else "right"
 
-## What his muscles can do just now, 0 to 1: awake, supplied with oxygen and blood, breathing.
+## What his muscles can do just now, 0 to 1: awake, and supplied with oxygen (MedPhysiology).
 func strength() -> float:
 	if casualty.dead or vitals.mind >= MedVitals.Mind.UNRESPONSIVE:
 		return 0.0
 	var awake: float = [1.0, 0.6, 0.3][vitals.mind]
-	return awake * clampf((vitals.oxygen - 55.0) / 40.0, 0.0, 1.0) * clampf((casualty.blood - 0.45) * 2.4, 0.1, 1.0) * clampf(casualty.breath * 1.6, 0.2, 1.0)
+	return awake * casualty.body.capacity()
 
 func _on_the_ground(delta: float, awake: bool) -> void:
 	_read_body()
