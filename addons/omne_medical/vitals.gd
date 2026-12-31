@@ -18,10 +18,10 @@ static func target(c: MedCasualty) -> Dictionary:
 	if c.dead:
 		return {"heart": 0.0, "systolic": 0.0, "oxygen": 0.0, "breaths": 0.0}
 	var lost := 1.0 - c.blood
-	var heart_now := 75.0 + lost * 220.0 + c.pain * 30.0 + minf(c.shock, 1.5) * 10.0 - c.morphine * 8.0
+	var heart_now := 75.0 + lost * 190.0 + c.pain * 30.0 + minf(c.shock, 1.5) * 10.0 - c.morphine * 8.0
 	if c.blood < 0.55:
 		heart_now = lerpf(35.0, heart_now, clampf((c.blood - MedCasualty.DEAD_BLOOD) / 0.1, 0.0, 1.0))
-	var pressure := 120.0 - maxf(0.0, lost - 0.15) * 250.0
+	var pressure := 120.0 - maxf(0.0, lost - 0.15) * 120.0 - maxf(0.0, lost - 0.30) * 220.0
 	var oxygen_now := 98.0 - (1.0 - c.breath) * 40.0 - maxf(0.0, lost - 0.3) * 60.0
 	var breaths_now := 14.0 + lost * 45.0 + (1.0 - c.breath) * 18.0 + c.pain * 8.0 - c.morphine * 5.0
 	return {"heart": heart_now, "systolic": maxf(0.0, pressure), "oxygen": clampf(oxygen_now, 0.0, 100.0), "breaths": breaths_now}
@@ -43,9 +43,9 @@ static func mind_of(c: MedCasualty) -> Mind:
 		return Mind.DEAD
 	if c.condition() == MedCasualty.DOWN:
 		return Mind.UNRESPONSIVE
-	if c.blood < 0.68:
+	if c.blood < c.faint_blood() + 0.05:
 		return Mind.PAIN_ONLY
-	if c.blood < 0.75 or target(c)["oxygen"] < 88.0:
+	if c.blood < c.faint_blood() + 0.12 or target(c)["oxygen"] < 88.0:
 		return Mind.CONFUSED
 	return Mind.ALERT
 

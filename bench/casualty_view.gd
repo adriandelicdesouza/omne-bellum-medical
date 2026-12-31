@@ -25,6 +25,7 @@ var _jerk_speed := Vector3.ZERO ## and how fast it is moving.
 var _clock: float = 0.0
 var _agony: float = 0.0 ## A burst of pain that fades: a cut, a slip, a tourniquet.
 var _bands: Array = [] ## [mesh, bone, where on the bone]
+var _body: Dictionary = {} ## Frame: what is drawn there (BodySkin). The game's own skin is hidden.
 
 func setup_man(p_man: Rifleman, p_casualty: MedCasualty, p_vitals: MedVitals) -> void:
 	man = p_man
@@ -32,6 +33,15 @@ func setup_man(p_man: Rifleman, p_casualty: MedCasualty, p_vitals: MedVitals) ->
 	vitals = p_vitals
 	setup("casualty")
 	scale = Vector3.ONE # bullets meet him at the size HitBody gives
+	for m in _skeleton.find_children("*", "MeshInstance3D", true, false):
+		(m as MeshInstance3D).visible = false
+	_body = BodySkin.build(self)
+
+## Puts the drawn body where the bones are.
+func _draw_body() -> void:
+	var frames := anatomy_frames()
+	for name in _body:
+		(_body[name] as Node3D).global_transform = frames[name]
 
 ## Back on his feet, unhurt.
 func renew() -> void:
@@ -128,7 +138,7 @@ func band(where: Vector3, colour: Color, wide: float) -> void:
 	var on := Geometry3D.get_closest_point_to_segment(where, from, to)
 	var ring := MeshInstance3D.new()
 	var shape := CylinderMesh.new()
-	var thick: float = {CHEST: 0.17, SPINE: 0.155, HIPS: 0.16, HEAD: 0.12, NECK: 0.07, L_THIGH: 0.095, R_THIGH: 0.095, L_SHIN: 0.072, R_SHIN: 0.072}.get(b, 0.062)
+	var thick: float = {CHEST: 0.185, SPINE: 0.155, HIPS: 0.172, HEAD: 0.112, NECK: 0.068, L_THIGH: 0.095, R_THIGH: 0.095, L_SHIN: 0.072, R_SHIN: 0.072}.get(b, 0.062)
 	shape.top_radius = thick
 	shape.bottom_radius = thick
 	shape.height = wide
@@ -145,7 +155,11 @@ func band(where: Vector3, colour: Color, wide: float) -> void:
 	_bands.append([ring, b, _bone(b).affine_inverse() * seat])
 
 func skin_meshes() -> Array:
-	return _skeleton.find_children("*", "MeshInstance3D", true, false)
+	var out: Array = []
+	for m in _body.values():
+		out.append(m)
+		out.append_array((m as Node).get_children())
+	return out
 
 func show_weapon(on: bool) -> void:
 	_gun.visible = on and limp == null
@@ -168,6 +182,7 @@ func live(delta: float) -> void:
 		_react(awake)
 	else:
 		_on_the_ground(delta, awake)
+	_draw_body()
 	for b in _bands:
 		(b[0] as MeshInstance3D).global_transform = _bone(b[1]) * (b[2] as Transform3D)
 

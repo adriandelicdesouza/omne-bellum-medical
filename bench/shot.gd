@@ -11,14 +11,14 @@ static func fire(man: Rifleman, from: Vector3, dir: Vector3, arm_id: String, ran
 		var at := HitBody.posture(man, false)
 		joints = HitBody.joints(man, at.x, at.y, 0.0)
 	var way := dir.normalized()
-	var found := HitBody.strike(joints, from, from + way * 100.0)
+	if frames.is_empty():
+		frames = MedAnatomy.frames(joints, (joints[HitBody.R_ARM] - joints[HitBody.L_ARM]).normalized())
+	var found := MedBody.strike(frames, from, way)
 	if found.is_empty():
 		return {"hit": false}
-	var entry: Vector3 = from + way * (float(found[0]) * 100.0)
+	var entry: Vector3 = found["point"]
 	var load := SmallArms.cartridge(arm_id)
 	var speed: float = SmallArms.at_range(arm_id, range_m)["speed"]
 	var bullet := {"bore_mm": load["bore_mm"], "speed": speed, "muzzle": SmallArms.arm(arm_id)["speed"], "mass_kg": float(load["mass_g"]) * 0.001, "gel_m": load["gel_m"], "yaw_m": load["yaw_m"], "tumbling": false}
-	if frames.is_empty():
-		frames = MedAnatomy.frames(joints, (joints[HitBody.R_ARM] - joints[HitBody.L_ARM]).normalized())
-	var through := MedPath.through(joints, frames, entry, way, bullet, worn)
+	var through := MedPath.through(frames, entry, way, bullet, worn)
 	return {"hit": true, "entry": entry, "exit": through["exit"], "path": through["wounds"], "armor": through["armor"], "stopped_by": through["stopped_by"], "speed": speed}

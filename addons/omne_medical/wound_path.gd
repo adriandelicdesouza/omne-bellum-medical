@@ -1,8 +1,8 @@
 class_name MedPath
 extends RefCounted
 ## A bullet's way through a man, layer by layer: what he wears, then skin, muscle, bone, organ and vessel,
-## losing speed in each. The organs are MedAnatomy's meshes and the armour MedArmor's shells, on the body
-## as it is posed. The flesh he is made of and how it slows a bullet are the game's (HitBody, BodyModel).
+## losing speed in each. The skin is MedBody, the organs MedAnatomy's meshes and the armour MedArmor's shells,
+## on the body as it is posed. How flesh slows a bullet is the game's (BodyModel).
 
 ## assumption: what skin takes from a bullet's speed going in and coming out.
 const SKIN_IN_MPS: float = 10.0
@@ -17,7 +17,7 @@ const BEFORE_M: float = 0.20 ## How far before the skin armour is looked for.
 ## `bullet` is as BodyModel.through takes it, with bore_mm and, for a hard core, hardness. `worn` is from
 ## MedArmor.wear and is damaged by what it stops. Returns {wounds, speed, exit, armor, stopped_by}: armor
 ## holds one {name, stopped, glanced, behind_j, part, at, speed} for each face met.
-static func through(at: PackedVector3Array, frames: Dictionary, entry: Vector3, dir: Vector3, bullet: Dictionary, worn: Array = []) -> Dictionary:
+static func through(frames: Dictionary, entry: Vector3, dir: Vector3, bullet: Dictionary, worn: Array = []) -> Dictionary:
 	var way := dir.normalized()
 	var start := entry - way * BEFORE_M
 	var reach := BodyModel.FURTHEST_M + BEFORE_M
@@ -66,7 +66,7 @@ static func through(at: PackedVector3Array, frames: Dictionary, entry: Vector3, 
 			var was := v
 			var met := MedArmor.meet(item, v, mass, float(bullet["bore_mm"]), float(bullet.get("hardness", 1.0)), face[2])
 			v = met["speed"]
-			armor.append({"name": item["name"], "stopped": met["stopped"], "glanced": met["glanced"], "behind_j": met["behind_j"], "part": _part_at(at, where), "at": where, "speed": was})
+			armor.append({"name": item["name"], "stopped": met["stopped"], "glanced": met["glanced"], "behind_j": met["behind_j"], "part": MedBody.part_near(frames, where), "at": where, "speed": was})
 			if met["stopped"]:
 				stopped_by = item["name"]
 				break
@@ -74,14 +74,14 @@ static func through(at: PackedVector3Array, frames: Dictionary, entry: Vector3, 
 		if v < BodyModel.STOPS_MPS:
 			break
 		var p := start + way * (from_s + BodyModel.STEP_M * 0.5)
-		var capsule := _capsule_at(at, p)
-		if capsule < 0:
+		var frame := MedBody.frame_at(frames, p)
+		if frame == "":
 			if not last.is_empty() and inside_part != "": # out through the skin
 				v = maxf(0.0, v - SKIN_OUT_MPS)
 				_layer(last, "skin", 0.5 * mass * (pow(v + SKIN_OUT_MPS, 2.0) - v * v))
 				inside_part = ""
 			continue
-		var part := BodyModel.OF_CAPSULE[capsule]
+		var part := MedBody.part(frames, frame, p)
 		if not by_part.has(part):
 			by_part[part] = {"part": part, "deposit_j": 0.0, "depth": 0.0, "bone": false, "cut": false, "vein": false, "organs": [], "struck": [], "layers": [], "exit": true}
 			wounds.append(by_part[part])
@@ -154,26 +154,3 @@ static func _layer(w: Dictionary, name: String, joules: float) -> void:
 		layers[-1]["j"] += joules
 	else:
 		layers.append({"name": name, "j": joules})
-
-static func _capsule_at(at: PackedVector3Array, p: Vector3) -> int:
-	var best := -1
-	var within := 0.0
-	for i in range(HitBody.PARTS.size()):
-		var c: Array = HitBody.PARTS[i]
-		var spare := float(c[2]) - p.distance_to(Geometry3D.get_closest_point_to_segment(p, at[c[0]], at[c[1]] + Vector3(0.0, 0.001, 0.0)))
-		if spare >= 0.0 and (best < 0 or spare / float(c[2]) > within):
-			best = i
-			within = spare / float(c[2])
-	return best
-
-## The part nearest a place, for a blow that reaches him through armour.
-static func _part_at(at: PackedVector3Array, p: Vector3) -> String:
-	var best := 0
-	var near := INF
-	for i in range(HitBody.PARTS.size()):
-		var c: Array = HitBody.PARTS[i]
-		var gap := p.distance_to(Geometry3D.get_closest_point_to_segment(p, at[c[0]], at[c[1]] + Vector3(0.0, 0.001, 0.0))) - float(c[2])
-		if gap < near:
-			near = gap
-			best = i
-	return BodyModel.OF_CAPSULE[best]

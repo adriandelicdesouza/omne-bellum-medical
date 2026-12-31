@@ -43,20 +43,24 @@ func _init() -> void:
 	casualty.clear()
 	_check(casualty.wounds.is_empty(), "clearing empties the record")
 
-	# Thigh artery with 1400 J: 0.008 x 1.2 x (0.7 to 1.3) + 0.012 = 0.0187 to 0.0245 of his blood a second.
-	# He is down once 0.38 is gone (15 to 21 s) and dead once 0.55 is gone (22 to 30 s).
+	# A cut thigh artery with 1400 J loses 0.0028 to 0.0044 of his blood a second at first, and less as his
+	# pressure falls: he stands a minute, is down within four and dead within ten (docs/blood_loss.md).
 	var man_a := _shot_in("thigh_l", true, [])
-	man_a.step(14.0)
-	_check(man_a.condition() == MedCasualty.HURT, "a cut thigh artery leaves him up for 14 s")
-	man_a.step(8.0)
-	_check(man_a.condition() == MedCasualty.DOWN, "and down by 22 s")
-	_run(man_a, 10.0)
-	_check(man_a.dead, "and dead by 32 s if nobody helps")
+	_run(man_a, 60.0)
+	_check(man_a.condition() == MedCasualty.HURT, "a cut thigh artery leaves him conscious for a minute")
+	_run(man_a, 210.0)
+	_check(man_a.condition() == MedCasualty.DOWN and not man_a.dead, "he is down, not yet dead, at four and a half minutes")
+	_run(man_a, 390.0)
+	_check(man_a.dead, "and dead within eleven minutes if nobody helps")
 
 	var man_b := _shot_in("thigh_l", true, [])
 	_check(man_b.treat("bandage") == "", "a bandage can be tried on it")
-	_run(man_b, 120.0)
+	_run(man_b, 900.0)
 	_check(man_b.dead, "a thigh artery kills despite a bandage")
+
+	var small := _shot_in("forearm_l", false, [])
+	_run(small, 600.0)
+	_check(not small.dead and small.bleeding() == 0.0 and small.blood > 0.85, "a small flesh wound clots by itself")
 
 	var man_c := _shot_in("thigh_l", true, [])
 	man_c.treat("tourniquet")
@@ -126,9 +130,9 @@ func _init() -> void:
 	var well := MedCasualty.new()
 	var read := MedVitals.target(well)
 	_check(read["heart"] == 75.0 and read["systolic"] == 120.0 and read["oxygen"] == 98.0, "a whole man reads 75, 120 and 98")
-	well.blood = 0.7 # 0.3 lost: 75 + 66 = 141, 120 - 0.15 x 250 = 82.5
+	well.blood = 0.7 # 0.3 lost: 75 + 57 = 132, 120 - 0.15 x 120 = 102
 	read = MedVitals.target(well)
-	_check(absf(read["heart"] - 141.0) < 0.1 and absf(read["systolic"] - 82.5) < 0.1, "three tenths lost: fast pulse, low pressure")
+	_check(absf(read["heart"] - 132.0) < 0.1 and absf(read["systolic"] - 102.0) < 0.1, "three tenths lost: fast pulse, low pressure")
 
 	# A whole operation by hand on the field: a torn thigh artery, with the pointer
 	var table := _shot_in("thigh_l", true, [])
@@ -178,6 +182,7 @@ func _init() -> void:
 	_anatomy()
 	_armour()
 	_blunt()
+	_inside_the_skin()
 	_finish.call_deferred()
 
 ## Poses of the body to test the organs in: standing, and lying twisted and bent on his side.
@@ -235,6 +240,34 @@ func _anatomy() -> void:
 		_check("heart" in organs, "a shot at the heart reaches the heart")
 		_check(names.size() > 2 and names[0] == "skin" and "heart" in names, "through skin first, then on to the heart")
 
+## The body is built over the skeleton: every organ and bone lies inside the skin, and the brain fills the skull.
+func _inside_the_skin() -> void:
+	var n := 0
+	for at in _poses():
+		var frames := MedAnatomy.frames(at, _right(at))
+		var out: Array = []
+		for s in MedAnatomy.all():
+			var f: PackedVector3Array = s["faces"]
+			for i in range(0, f.size(), 5):
+				var w: Vector3 = frames[s["frame"]] * f[i]
+				var least := INF
+				for name in frames:
+					least = minf(least, MedBody.out_in(name, (frames[name] as Transform3D).affine_inverse() * w))
+				if least > 1.0:
+					out.append(s["name"])
+					break
+		_check(out.is_empty(), "pose %d: every bone and organ lies inside the skin %s" % [n, out])
+		n += 1
+	var boxes := {}
+	for s in MedAnatomy.all():
+		boxes[s["name"]] = s["box"]
+	var brain: Vector3 = (boxes["brain"] as AABB).size
+	var skull: Vector3 = (boxes["skull"] as AABB).size
+	print("     brain box %s, skull box %s" % [brain, skull])
+	_check(brain.x * brain.y * brain.z > 0.65 * skull.x * skull.y * skull.z, "the brain fills most of the skull")
+	var head := MedBody.section("head", 0.03)
+	_check(float(head[0]) - skull.x * 0.5 < 0.014 and float(head[1]) - skull.z * 0.5 < 0.018, "and the skull fills most of the head")
+
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
 	var at: PackedVector3Array = _poses()[0]
@@ -248,14 +281,14 @@ func _armour() -> void:
 		MedArmor.wear(id)
 	_check(_chest_shot("rifle_west", 50.0, "none")["armor"].is_empty(), "with no armour nothing is met")
 	_check(_chest_shot("rifle_west", 50.0, "modern_ceramic")["stopped_by"] == "Ceramic front plate (IV)", "a ceramic plate stops 5.56")
-	_check(_chest_shot("rifle_west", 50.0, "vietnam")["stopped_by"] == "", "a flak vest does not stop a rifle")
+	_check(not _chest_shot("rifle_west", 50.0, "vietnam")["armor"][0]["stopped"], "a flak vest does not stop a rifle")
 	var pistol := ""
 	for id in SmallArms.book()["arms"]:
 		if SmallArms.arm(id)["cartridge"] == "9x19":
 			pistol = id
 	_check(not pistol.is_empty() and _chest_shot(pistol, 10.0, "modern_soft")["stopped_by"] == "IIIA soft vest", "a soft vest stops 9 mm")
 	var through := _chest_shot("rifle_west", 50.0, "cold_war")
-	_check(through["stopped_by"] == "" and not (through["path"] as Array).is_empty(), "a rifle bullet goes through an aramid vest and wounds")
+	_check(not through["armor"][0]["stopped"] and not (through["path"] as Array).is_empty(), "a rifle bullet goes through an aramid vest and wounds")
 	var plates := MedArmor.wear("modern_ceramic")
 	var first: float = plates[1]["left"]
 	_chest_shot("rifle_west", 50.0, "modern_ceramic", plates)

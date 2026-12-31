@@ -8,9 +8,18 @@ enum { BASIC, STANDARD, ELABORATE } ## The game's `medical_realism_level`.
 enum { FIT, HURT, DOWN, DEAD }
 enum Kind { FLESH, LIMB_ARTERY, JUNCTION_ARTERY, TRUNK_ARTERY, INTERNAL }
 
-const FAINT_BLOOD: float = 0.62 ## Share of his blood, these two and BLEED, as the game has them today.
+## Shares of his blood. He passes out when about four tenths are gone and dies past a half (the advanced
+## trauma life support classes put the worst, class IV, at over 40% lost). Each man differs a little.
+const FAINT_BLOOD: float = 0.60
 const DEAD_BLOOD: float = 0.45
-const BLEED: Dictionary = {"head": 0.007, "torso": 0.011, "arm": 0.005, "leg": 0.008} ## Share of his blood a second.
+## Share of his blood a second that torn flesh loses at full pressure, and what a cut vessel adds. assumption:
+## set so that an untreated cut thigh artery drops him in two to four minutes and kills in five to ten, and a
+## torn aorta or heart in a minute or two. See docs/blood_loss.md.
+const BLEED: Dictionary = {"head": 0.0006, "torso": 0.0009, "arm": 0.0004, "leg": 0.0006}
+const ARTERY: Dictionary = {"neck": 0.0060, "groin": 0.0040, "upper_torso": 0.0110, "lower_torso": 0.0080,
+	"thigh": 0.0028, "shin": 0.0010, "upper_arm": 0.0012, "forearm": 0.0006}
+const CLOTS_BELOW: float = 0.0012 ## A flow slower than this can clot by itself.
+const CLOT_SEC: float = 300.0 ## assumption: how long a small wound takes to stop; half as long under a dressing.
 const PART_BLEEDS: Dictionary = {"neck": 1.8, "lower_torso": 1.1, "groin": 1.3, "thigh_l": 1.2, "thigh_r": 1.2,
 	"forearm_l": 0.8, "forearm_r": 0.8, "hand_l": 0.4, "hand_r": 0.4, "foot_l": 0.4, "foot_r": 0.4}
 const SHOCK: Dictionary = {"head": 0.9, "torso": 0.55, "arm": 0.22, "leg": 0.32}
@@ -59,8 +68,21 @@ var _doses: Array[float] = []
 
 var _rng := RandomNumberGenerator.new()
 
+var tolerance: float = 0.0 ## This man against the usual one, -1 to 1: what blood loss he bears.
+
 func _init(seed_value: int = 1) -> void:
 	_rng.seed = seed_value
+	tolerance = _rng.randf_range(-1.0, 1.0)
+
+func faint_blood() -> float:
+	return FAINT_BLOOD - tolerance * 0.04
+
+func dead_blood() -> float:
+	return DEAD_BLOOD - tolerance * 0.03
+
+## How hard his heart still drives blood out of a wound, against a whole man.
+func pressure() -> float:
+	return clampf((blood - 0.40) / 0.45, 0.15, 1.0)
 
 static func zone(part: String) -> String:
 	if part == "head":
@@ -95,19 +117,20 @@ func add_path(path: Array) -> void:
 		var hard := clampf(sqrt(float(w["deposit_j"]) / 1400.0), 0.12, 1.6)
 		var organs: Array = w["organs"]
 		var bleed := float(BLEED[area]) * float(PART_BLEEDS.get(w["part"], 1.0)) * hard * _rng.randf_range(0.7, 1.3)
-		if w["cut"]:
-			bleed += 0.012
-		if "heart" in organs:
-			bleed += 0.02
-		if w.get("vein", false):
-			bleed += 0.006
 		var worst := 1.0
 		for o in organs:
 			worst = maxf(worst, float(ORGAN_BLEEDS.get(o, 1.0)))
 		bleed *= worst
 		if w.get("type", "") == "graze":
 			bleed *= 0.3
-		w.merge({"bleed": bleed, "dressed": false, "tied": false, "packed": false, "clamped": false, "sealed": false, "done": []})
+		if w["cut"]:
+			var limb: String = String(w["part"]).trim_suffix("_l").trim_suffix("_r")
+			bleed += float(ARTERY.get(limb, 0.0008)) * _rng.randf_range(0.8, 1.2)
+		if "heart" in organs:
+			bleed += 0.010
+		if w.get("vein", false):
+			bleed += 0.0007
+		w.merge({"bleed": bleed, "dressed": false, "tied": false, "packed": false, "clamped": false, "sealed": false, "done": [], "clot": 0.0, "lost": 0.0})
 		wounds.append(w)
 		events.append(["hit", w["part"], hard])
 		shock += float(SHOCK[area]) * hard + (0.2 if w["bone"] else 0.0)
@@ -126,7 +149,7 @@ func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictio
 		return {}
 	var area := zone(part)
 	var w := {"part": part, "blunt": true, "from": from, "deposit_j": energy_j, "depth": 0.0, "bone": false, "cut": false, "organs": [], "exit": true,
-		"injuries": ["bruised"], "bleed": 0.0, "dressed": false, "tied": false, "packed": false, "clamped": false, "sealed": false, "done": []}
+		"injuries": ["bruised"], "bleed": 0.0, "dressed": false, "tied": false, "packed": false, "clamped": false, "sealed": false, "done": [], "clot": 0.0, "lost": 0.0}
 	var injuries: Array = w["injuries"]
 	shock += minf(1.2, energy_j / 500.0) * (1.4 if area == "head" else 1.0)
 	pain = minf(1.0, pain + energy_j / 300.0)
@@ -176,7 +199,8 @@ func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictio
 
 ## What a wound loses now, after what has been done for it.
 func flow(w: Dictionary) -> float:
-	var rate: float = w["bleed"]
+	# What the wound would lose at full pressure, less what has clotted, by what his heart still drives
+	var rate: float = float(w["bleed"]) * (1.0 - float(w.get("clot", 0.0))) * pressure()
 	var k := kind(w)
 	if w["clamped"] or repaired(w):
 		return 0.0
@@ -205,14 +229,21 @@ func bleeding() -> float:
 func condition() -> int:
 	if dead:
 		return DEAD
-	if blood < FAINT_BLOOD or shock > 1.0 or breath < BREATH_DOWN or time < out_until:
+	if blood < faint_blood() or shock > 1.0 or breath < BREATH_DOWN or time < out_until:
 		return DOWN
 	return FIT if wounds.is_empty() else HURT
 
 func step(dt: float) -> void:
 	if dead:
 		return
-	var lost := bleeding()
+	var lost := 0.0
+	for w in wounds:
+		var out := flow(w)
+		lost += out
+		w["lost"] = float(w.get("lost", 0.0)) + out * dt
+		# Small bleeds clot; a fast one washes the clot away
+		if out > 0.0 and out < CLOTS_BELOW and not w["cut"]: # a cut artery does not stop by itself
+			w["clot"] = minf(1.0, float(w.get("clot", 0.0)) + dt / CLOT_SEC * (2.0 if w["dressed"] else 1.0))
 	blood -= lost * dt
 	for w in wounds:
 		if w.has("pool") and w["bleed"] > 0.0:
@@ -232,7 +263,7 @@ func step(dt: float) -> void:
 		breath = minf(1.0, breath + BREATH_BACK * dt)
 	bruised_lung = maxf(0.0, bruised_lung - dt / 900.0)
 	breath = minf(breath, 1.0 - bruised_lung * 0.55)
-	if blood < DEAD_BLOOD or breath <= 0.0:
+	if blood < dead_blood() or breath <= 0.0:
 		_die()
 		return
 	if not action.is_empty():
@@ -458,7 +489,7 @@ func describe(names: Dictionary) -> PackedStringArray:
 		if repaired(w):
 			found.append("repaired")
 		var rate := flow(w)
-		found.append("not bleeding" if rate <= 0.0 else ("seeping" if rate < 0.002 else ("bleeding" if rate < 0.01 else "bleeding hard")))
+		found.append("not bleeding" if rate <= 0.0 else ("seeping" if rate < 0.0008 else ("bleeding" if rate < 0.0025 else "bleeding hard")))
 		var part: String = names.get(w["part"], w["part"])
 		lines.append("%s: %s" % [part.capitalize(), ", ".join(found)])
 	return lines

@@ -33,13 +33,13 @@
     "modern_ceramic": {"name": "2007: ceramic plates", "pieces": ["modern_helmet", "ceramic_front", "ceramic_back", "soft_3a"]}
   },
   "shapes": {
-    "helmet": [{"frame": "head", "turn": [-180, 180], "y": [0.005, 0.158], "radius": [0.148, 0.170], "dome": true}],
+    "helmet": [{"frame": "head", "turn": [-180, 180], "y": [0.030, 0.142], "radius": [0.100, 0.124], "dome": true}],
     "vest": [
-      {"frame": "chest", "turn": [-180, 180], "y": [-0.10, 0.09], "radius": [0.176, 0.150]},
-      {"frame": "abdomen", "turn": [-180, 180], "y": [0.02, 0.17], "radius": [0.168, 0.142]}
+      {"frame": "chest", "turn": [-180, 180], "y": [-0.070, 0.085], "radius": [0.204, 0.146]},
+      {"frame": "abdomen", "turn": [-180, 180], "y": [0.030, 0.200], "radius": [0.188, 0.140]}
     ],
-    "plate_front": [{"frame": "chest", "turn": [-52, 52], "y": [-0.15, 0.08], "radius": [0.184, 0.160]}],
-    "plate_back": [{"frame": "chest", "turn": [128, 232], "y": [-0.15, 0.08], "radius": [0.184, 0.160]}],
-    "breastplate": [{"frame": "chest", "turn": [-58, 58], "y": [-0.26, 0.07], "radius": [0.182, 0.158]}]
+    "plate_front": [{"frame": "chest", "turn": [-50, 50], "y": [-0.150, 0.085], "radius": [0.212, 0.152]}],
+    "plate_back": [{"frame": "chest", "turn": [130, 230], "y": [-0.150, 0.085], "radius": [0.212, 0.152]}],
+    "breastplate": [{"frame": "chest", "turn": [-55, 55], "y": [-0.250, 0.075], "radius": [0.210, 0.150]}]
   }
 }

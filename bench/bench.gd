@@ -286,10 +286,10 @@ func dress(id: String) -> void:
 	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
 	paint.roughness = 0.8
 	for item in worn:
-		if item["shape"] == "helmet":
-			continue # the soldier model already wears one
 		var own := paint.duplicate()
 		own.albedo_color = Color(0.20, 0.21, 0.22) if item["hard"] else Color(0.20, 0.23, 0.13)
+		if item["shape"] == "helmet":
+			own.albedo_color = Color(0.105, 0.115, 0.062)
 		for s in MedArmor.shells(item["shape"]):
 			var mesh := MeshInstance3D.new()
 			mesh.mesh = s["mesh"]
@@ -312,16 +312,16 @@ func _place_inside() -> void:
 
 ## A blow where the pointer is, through whatever he wears there.
 func strike(from: Vector3, dir: Vector3) -> void:
-	var joints := view.hit_joints()
-	var found := HitBody.strike(joints, from, from + dir * 50.0)
+	var frames := view.anatomy_frames()
+	var found := MedBody.strike(frames, from, dir)
 	if found.is_empty():
 		return
-	var where := from + dir * (float(found[0]) * 50.0)
+	var where: Vector3 = found["point"]
 	var energy: float = BLOWS[blow_index][1]
 	var plate := MedArmor.first(worn, view.anatomy_frames(), where - dir * 0.2, dir, 0.25)
 	if not plate.is_empty():
 		energy *= 0.35 if plate["item"]["hard"] else 0.7 # assumption: armour spreads a blow
-	var w := casualty.add_blunt(MedPath._part_at(joints, where), energy, "a blow")
+	var w := casualty.add_blunt(found["part"], energy, "a blow")
 	if not w.is_empty():
 		w["pin"] = view.pin(where)
 		last = casualty.describe(BodyModel.WORDS)[casualty.wounds.find(w)]
@@ -348,7 +348,7 @@ func use(screen: Vector2) -> void:
 		shoot(from, dir)
 		return
 	var w := wound_at(screen)
-	var on_him := not w.is_empty() or not HitBody.strike(view.hit_joints(), from, from + dir * 50.0).is_empty()
+	var on_him := not w.is_empty() or not MedBody.strike(view.anatomy_frames(), from, dir).is_empty()
 	if not on_him:
 		return
 	match hand:

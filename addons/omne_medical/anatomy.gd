@@ -166,17 +166,17 @@ static func _head() -> void:
 		var k := 1.0 + 0.045 * sin(u.x * 17.0) * sin(u.y * 15.0 + 1.0) * sin(u.z * 13.0 + 2.0)
 		k -= 0.08 * exp(-u.x * u.x / 0.004) * maxf(0.0, u.y) # the cleft between the halves
 		return u * k
-	_add("brain", "brain", "head", "head", blob(Vector3(0, 0.022, -0.004), Vector3(0.064, 0.055, 0.080), folds, 22, 34))
-	_add("brain stem", "brain", "head", "head", tube([Vector3(0, -0.02, -0.02), Vector3(0, -0.075, -0.025)], [0.018, 0.012]))
-	var cranium := func(u: Vector3) -> Vector3:
-		return u * (1.0 - 0.18 * maxf(0.0, -u.y) * maxf(0.0, u.z)) # the face is flatter below
-	_add("skull", "bone", "head", "head", blob(Vector3(0, 0.015, -0.002), Vector3(0.078, 0.080, 0.095), cranium, 18, 28), true)
+	_add("brain", "brain", "head", "head", blob(Vector3(0, 0.030, -0.006), Vector3(0.068, 0.060, 0.085), folds, 22, 34))
+	_add("brain stem", "brain", "head", "head", tube([Vector3(0, -0.015, -0.022), Vector3(0, -0.070, -0.028)], [0.016, 0.011]))
+	_add("skull", "bone", "head", "head", blob(Vector3(0, 0.030, -0.005), Vector3(0.076, 0.069, 0.094), Callable(), 18, 28), true)
+	var face := blob(Vector3(0, -0.030, 0.062), Vector3(0.050, 0.036, 0.022), Callable(), 8, 16)
+	_add("face bones", "bone", "head", "head", face, true)
 	_add("jaw", "bone", "head", "head", tube([Vector3(-0.05, -0.02, 0.0), Vector3(-0.042, -0.062, 0.03), Vector3(-0.02, -0.082, 0.068),
 		Vector3(0, -0.085, 0.076), Vector3(0.02, -0.082, 0.068), Vector3(0.042, -0.062, 0.03), Vector3(0.05, -0.02, 0.0)], [0.008]))
 
 static func _vertebra(part: String, on: String, y: float, f: float, size: float, i: int) -> void:
 	var t := blob(Vector3(0, y, f), Vector3(size, size * 0.55, size * 0.85), Callable(), 8, 14)
-	t.append_array(tube([Vector3(0, y, f - size * 0.7), Vector3(0, y - size * 0.5, f - size * 2.0)], [size * 0.3, size * 0.18], 8))
+	t.append_array(tube([Vector3(0, y, f - size * 0.7), Vector3(0, y - size * 0.4, f - size * 1.5)], [size * 0.28, size * 0.16], 8))
 	t.append_array(tube([Vector3(-size * 1.7, y, f - size * 0.6), Vector3(size * 1.7, y, f - size * 0.6)], [size * 0.2], 8))
 	_add("vertebra %s %d" % [on, i], "spine", part, on, t)
 
@@ -298,7 +298,7 @@ static func _leg(side: float) -> void:
 	_add("%s femoral vein" % hand, "vein", thigh, thigh, tube([Vector3(-side * 0.020, -0.005, 0.044), Vector3(-side * 0.046, -0.14, 0.024), Vector3(-side * 0.050, -0.27, -0.008), Vector3(-side * 0.022, -0.39, -0.038)], [0.0082, 0.0075, 0.007, 0.0065]))
 	_add("%s kneecap" % hand, "bone", thigh, thigh, blob(Vector3(0, -0.420, 0.045), Vector3(0.022, 0.024, 0.011), Callable(), 8, 14))
 	_add("%s shin bone" % hand, "bone", shin, shin, _long_bone(Vector3(-side * 0.004, -0.018, 0.008), Vector3(0, -0.415, 0.010), 0.0138, 0.031, 0.020))
-	_add("%s calf bone" % hand, "bone", shin, shin, _long_bone(Vector3(side * 0.030, -0.045, -0.006), Vector3(side * 0.028, -0.428, -0.004), 0.0058, 0.011, 0.012))
+	_add("%s calf bone" % hand, "bone", shin, shin, _long_bone(Vector3(side * 0.030, -0.045, -0.006), Vector3(side * 0.024, -0.425, -0.004), 0.0058, 0.011, 0.012))
 	_add("%s tibial artery" % hand, "artery", shin, shin, tube([Vector3(0, -0.01, -0.030), Vector3(-side * 0.006, -0.12, -0.028), Vector3(-side * 0.016, -0.28, -0.016), Vector3(-side * 0.020, -0.41, -0.006)], [0.0055, 0.0045, 0.0038, 0.0032]))
 	var tarsus := blob(Vector3(0, -0.035, 0.0), Vector3(0.028, 0.026, 0.040), Callable(), 8, 14)
 	tarsus.append_array(tube([Vector3(0, -0.045, -0.02), Vector3(0, -0.058, -0.055)], [0.022, 0.020]))
