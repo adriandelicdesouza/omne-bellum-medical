@@ -14,7 +14,11 @@ const BLEED: Dictionary = {"head": 0.007, "torso": 0.011, "arm": 0.005, "leg": 0
 const PART_BLEEDS: Dictionary = {"neck": 1.8, "lower_torso": 1.1, "groin": 1.3, "thigh_l": 1.2, "thigh_r": 1.2,
 	"forearm_l": 0.8, "forearm_r": 0.8, "hand_l": 0.4, "hand_r": 0.4, "foot_l": 0.4, "foot_r": 0.4}
 const SHOCK: Dictionary = {"head": 0.9, "torso": 0.55, "arm": 0.22, "leg": 0.32}
-const CARE_SEC: Dictionary = {"bandage": 4.0, "tourniquet": 3.0, "pack": 10.0}
+const CARE_SEC: Dictionary = {"bandage": 4.0, "tourniquet": 3.0, "pack": 10.0, "seal": 5.0, "morphine": 2.0, "plasma": 7.0}
+const BREATH_LOSS: float = 0.008 ## A second, for each unsealed hole in a lung.
+const BREATH_BACK: float = 0.02
+const BREATH_DOWN: float = 0.3
+const DOSE_APART_SEC: float = 180.0
 const MEDIC_SHARE: float = 0.6
 
 ## Surgery (SPEC.md 6.3): what each kind of damage takes, in order. The spinal cord and dead brain are never repaired.
@@ -40,6 +44,12 @@ var dead: bool = false
 var wounds: Array[Dictionary] = [] ## {part, deposit_j, depth, bone, cut, organs, exit, bleed, dressed, tied, packed, clamped, done}
 var action: Dictionary = {} ## The treatment being given: {what, wound, left}.
 var numbed: bool = false ## Anaesthetic for surgery.
+var breath: float = 1.0
+var morphine: float = 0.0 ## How much of a dose still works, 1 just after one.
+var time: float = 0.0
+var events: Array = [] ## What happened since the host last looked: ["hit", part], ["hurt", how_much], ["done", what].
+
+var _doses: Array[float] = []
 
 var _rng := RandomNumberGenerator.new()
 
@@ -84,8 +94,9 @@ func add_path(path: Array) -> void:
 			bleed *= 1.8
 		if "lung" in organs:
 			bleed *= 1.4
-		w.merge({"bleed": bleed, "dressed": false, "tied": false, "packed": false, "clamped": false, "done": []})
+		w.merge({"bleed": bleed, "dressed": false, "tied": false, "packed": false, "clamped": false, "sealed": false, "done": []})
 		wounds.append(w)
+		events.append(["hit", w["part"], hard])
 		shock += float(SHOCK[area]) * hard + (0.2 if w["bone"] else 0.0)
 		pain = minf(1.0, pain + 0.4 * hard + (0.25 if w["bone"] else 0.0))
 		# The brain and the spine in the neck kill, the heart nearly always, and any wound of the head
@@ -126,7 +137,7 @@ func bleeding() -> float:
 func condition() -> int:
 	if dead:
 		return DEAD
-	if blood < FAINT_BLOOD or shock > 1.0:
+	if blood < FAINT_BLOOD or shock > 1.0 or breath < BREATH_DOWN:
 		return DOWN
 	return FIT if wounds.is_empty() else HURT
 
@@ -138,8 +149,15 @@ func step(dt: float) -> void:
 	if lost <= 0.0:
 		blood = minf(1.0, blood + dt * 0.0006)
 	shock = maxf(0.0, shock - dt * 0.035)
-	pain = maxf(0.12 * minf(3.0, wounds.size()) if lost > 0.0 else 0.0, pain - dt * 0.008)
-	if blood < DEAD_BLOOD:
+	pain = maxf(0.12 * minf(3.0, wounds.size()) * (1.0 - morphine) if lost > 0.0 else 0.0, pain - dt * 0.008)
+	time += dt
+	morphine = maxf(0.0, morphine - dt / 600.0)
+	var holes := open_holes()
+	if holes > 0:
+		breath = maxf(0.0, breath - BREATH_LOSS * holes * dt)
+	else:
+		breath = minf(1.0, breath + BREATH_BACK * dt)
+	if blood < DEAD_BLOOD or breath <= 0.0:
 		_die()
 		return
 	if not action.is_empty():
@@ -147,11 +165,19 @@ func step(dt: float) -> void:
 		if float(action["left"]) <= 0.0:
 			_finish()
 
+## Holes in his lungs that let air in: neither sealed nor repaired.
+func open_holes() -> int:
+	return wounds.filter(func(w: Dictionary) -> bool: return "lung" in w["organs"] and not w["sealed"] and not repaired(w)).size()
+
 func _finish() -> void:
 	var w: Dictionary = action["wound"]
 	var what: String = action["what"]
 	action = {}
+	events.append(["done", what])
 	match what:
+		"seal": w["sealed"] = true
+		"plasma": blood = minf(1.0, blood + 0.30)
+		"morphine": _dose()
 		"bandage": w["dressed"] = true
 		"tourniquet": w["tied"] = true
 		"pack": w["packed"] = true
@@ -163,6 +189,19 @@ func _finish() -> void:
 				w["clamped"] = false
 			if repaired(w): # whatever held it in the field comes off
 				w["tied"] = false
+
+## A second dose too soon stops his breathing for a while, and a third kills.
+func _dose() -> void:
+	_doses = _doses.filter(func(t: float) -> bool: return time - t < DOSE_APART_SEC)
+	_doses.append(time)
+	morphine = 1.0
+	pain = 0.0
+	shock *= 0.35
+	if _doses.size() == 2:
+		breath = maxf(0.05, breath - 0.3)
+		shock += 0.5
+	elif _doses.size() >= 3:
+		_die()
 
 ## The repairs a wound needs, one after another: the artery first, then what else was struck.
 static func repair_steps(w: Dictionary) -> Array:
@@ -200,52 +239,86 @@ func to_repair() -> Dictionary:
 			best = w
 	return best
 
-## One step of surgery with one instrument. Returns why it went wrong or could not be done, or "".
+## One step of surgery with one instrument, taking its time. Returns why it could not be done, or "".
 func operate(what: String) -> String:
+	var why := _ready_for(what, to_repair())
+	if why.is_empty():
+		action = {"what": what, "wound": to_repair(), "left": float(STEP_SEC[what])}
+	return why
+
+## The same step done by the host's own hands on `w`: it is done at once. `botched` is 0 for clean work
+## and up to 1 for the worst, and costs him blood.
+func perform(what: String, w: Dictionary, botched: float = 0.0) -> String:
+	var why := _ready_for(what, w)
+	if why.is_empty():
+		action = {"what": what, "wound": w}
+		hurt(botched)
+		_finish()
+	return why
+
+## Rough handling: a slip of the knife, a clamp on the wrong thing.
+func hurt(how_much: float) -> void:
+	if how_much <= 0.0:
+		return
+	blood -= WRONG_BLOOD * how_much
+	shock += WRONG_SHOCK * how_much
+	events.append(["hurt", how_much])
+
+## The step the wound wants next, or "" when it is repaired.
+static func next_step(w: Dictionary) -> String:
+	return "" if repaired(w) else repair_steps(w)[(w["done"] as Array).size()]
+
+func _ready_for(what: String, w: Dictionary) -> String:
 	if dead:
 		return "He is dead."
 	if not action.is_empty():
 		return "Already treating him."
-	var w := to_repair()
-	if w.is_empty():
+	if w.is_empty() or repaired(w):
 		return "Nothing left to repair."
-	var steps := repair_steps(w)
-	if what != steps[(w["done"] as Array).size()]:
-		blood -= WRONG_BLOOD
-		shock += WRONG_SHOCK
+	if what != next_step(w):
+		hurt(1.0)
 		return "Wrong step. It costs him blood."
-	if what == "cut_open" and not numbed:
+	if what == "cut_open" and not numbed and morphine < 0.3:
 		shock += UNNUMBED_SHOCK
-	action = {"what": what, "wound": w, "left": float(STEP_SEC[what])}
+		events.append(["hurt", 2.0])
 	return ""
+
+## Whether `what` would do anything for this wound.
+func helps(what: String, w: Dictionary) -> bool:
+	if repaired(w):
+		return false
+	var k := kind(w)
+	match what:
+		"bandage": return not w["dressed"] and flow(w) > 0.0 and (level != ELABORATE or not k in [Kind.JUNCTION_ARTERY, Kind.TRUNK_ARTERY])
+		"tourniquet": return level != BASIC and not w["tied"] and flow(w) > 0.0 and zone(w["part"]) in ["arm", "leg"]
+		"pack": return level == ELABORATE and not w["packed"] and flow(w) > 0.0 and k in [Kind.JUNCTION_ARTERY, Kind.TRUNK_ARTERY]
+		"seal": return "lung" in w["organs"] and not w["sealed"]
+	return false
 
 ## The worst wound `what` would help, or {} when there is none.
 func wound_for(what: String) -> Dictionary:
 	var best: Dictionary = {}
-	var most := 0.0
+	var most := -1.0
 	for w in wounds:
-		var k := kind(w)
-		var helps: bool = false
-		match what:
-			"bandage": helps = not w["dressed"] and (level != ELABORATE or not k in [Kind.JUNCTION_ARTERY, Kind.TRUNK_ARTERY])
-			"tourniquet": helps = level != BASIC and not w["tied"] and zone(w["part"]) in ["arm", "leg"]
-			"pack": helps = level == ELABORATE and not w["packed"] and k in [Kind.JUNCTION_ARTERY, Kind.TRUNK_ARTERY]
-		if helps and flow(w) > most:
+		if helps(what, w) and flow(w) > most:
 			most = flow(w)
 			best = w
 	return best
 
 ## Starts a treatment. Returns why not, or "" when it has begun. Only a medic can pack a wound.
-func treat(what: String, medic: bool = false) -> String:
+func treat(what: String, medic: bool = false, on: Dictionary = {}) -> String:
 	if dead:
 		return "He is dead."
 	if not action.is_empty():
 		return "Already treating him."
-	if what == "pack" and not medic:
-		return "Only a medic can pack a wound."
-	var w := wound_for(what)
+	if what in ["pack", "plasma"] and not medic:
+		return "Only a medic can pack a wound." if what == "pack" else "Only a medic can give plasma."
+	if what in ["morphine", "plasma"]:
+		action = {"what": what, "wound": {}, "left": float(CARE_SEC[what]) * (MEDIC_SHARE if medic else 1.0)}
+		return ""
+	var w := on if not on.is_empty() and helps(what, on) else wound_for(what)
 	if w.is_empty():
-		return {"bandage": "No bleeding a bandage would help.", "tourniquet": "No bleeding arm or leg.", "pack": "Nothing to pack."}[what]
+		return {"bandage": "No bleeding a bandage would help.", "tourniquet": "No bleeding arm or leg.", "pack": "Nothing to pack.", "seal": "No open hole in a lung."}[what]
 	action = {"what": what, "wound": w, "left": float(CARE_SEC[what]) * (MEDIC_SHARE if medic else 1.0)}
 	return ""
 
@@ -256,6 +329,11 @@ func clear() -> void:
 	wounds.clear()
 	action = {}
 	numbed = false
+	breath = 1.0
+	morphine = 0.0
+	time = 0.0
+	_doses.clear()
+	events.clear()
 	blood = 1.0
 	shock = 0.0
 	pain = 0.0
@@ -286,7 +364,7 @@ func describe(names: Dictionary) -> PackedStringArray:
 			if not ("%s hit" % o) in found:
 				found.append("%s hit" % o)
 		found.append("went through" if w["exit"] else "stayed in")
-		for done in ["dressed", "tied", "packed"]:
+		for done in ["dressed", "tied", "packed", "sealed"]:
 			if w[done]:
 				found.append(done)
 		if repaired(w):
@@ -298,5 +376,6 @@ func describe(names: Dictionary) -> PackedStringArray:
 	return lines
 
 func _die() -> void:
+	events.append(["died"])
 	dead = true
 	action = {}

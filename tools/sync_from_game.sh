@@ -7,7 +7,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 files=(
   scripts/core/body_model.gd scripts/core/hit_body.gd scripts/core/small_arms.gd
   scripts/world/soldier_view.gd scripts/world/mesh_kit.gd scripts/world/baked_model.gd
-  scripts/world/arm_meshes.gd scripts/world/weapon_meshes.gd scripts/world/weapon_model.gd
+  scripts/world/arm_meshes.gd scripts/world/weapon_meshes.gd scripts/world/weapon_model.gd scripts/world/ragdoll.gd
   shaders/props.gdshader shaders/props.gdshaderinc shaders/weapon.gdshader
   assets/models/soldier.res assets/weapons/assault_rifle.res
   assets/surfaces/withered_grass_d.jpg assets/surfaces/withered_grass_n.jpg

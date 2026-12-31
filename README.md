@@ -5,26 +5,22 @@ The design is in [SPEC.md](SPEC.md).
 
 ## Where it stands
 
-Steps **M0** and **M1**: the test bench, wound kinds, blood loss, death, the three realism levels, and bandage,
-tourniquet and packing. Surgery has a first version (`S`): clamp and suture, draw out the
-bullet, set bones, repair lung, liver and gut. Breath, drugs, pulse and pressure are M2. The game does not use the addon yet (M4).
+Version 0.2: wounds, bleeding, breath, morphine and plasma; a body that reacts, falls and struggles; a patient
+monitor; treatment and surgery done with the mouse. The game does not use the addon yet.
 
 ## Run it
 
-Open the folder in Godot 4.8 and press F5.
+Open the folder in Godot 4.8 and press F5. Pick what is in your hand from the bar at the bottom and click on him.
 
-| Key | Does |
+| In hand | Click |
 |---|---|
-| Left click | Shoots him from where you look |
-| Right drag, wheel | Walks round him, nearer and further |
-| `W`, `D` | Weapon, distance of the gun |
-| `X` | Inside view: organs, what was struck, the bullet's track |
-| `1` `2` `3` | Standing, kneeling, lying |
-| `B`, `T`, `K` | Bandage, tourniquet, pack |
-| `M`, `L` | Treat as a medic or a rifleman; realism level |
-| `Space`, `F` | Stop time; run it faster |
-| `S` | Surgery: the instrument keys are listed on screen, `N` gives anaesthetic |
-| `C` | Clears his wounds |
+| Rifle | Shoots him from where you look |
+| Check | A wound, to hear what it is |
+| Bandage, Tourniquet, Pack, Chest seal | The wound to treat |
+| Morphine, Plasma | Him. A second dose of morphine too soon stops his breathing for a while, a third kills |
+| Surgery | A wound, to open it close up. Take an instrument from the tray and use it on the wound |
+
+Right drag walks round him, the wheel goes nearer and further, Space stops time.
 
 Tests: `godot --headless --import`, then `godot --headless -s tests/run_tests.gd`.
 

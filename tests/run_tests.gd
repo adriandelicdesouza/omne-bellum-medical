@@ -102,5 +102,78 @@ func _init() -> void:
 	stuck.add_path([{"part": "shin_r", "deposit_j": 300.0, "depth": 0.1, "bone": true, "cut": false, "organs": [], "exit": false}])
 	_check(MedCasualty.repair_steps(stuck.wounds[0]) == ["cut_open", "draw_out", "stitch", "set_bone", "cast"], "a bullet in a broken shin takes five steps")
 
+	var lung := _shot_in("upper_torso", false, ["lung"])
+	lung.treat("bandage") # or he bleeds out before his breath goes
+	_run(lung, 50.0) # one hole: 1 - 50 x 0.008 = 0.6 of his breath left
+	_check(not lung.dead and absf(lung.breath - 0.6) < 0.01, "a holed lung loses breath")
+	lung.treat("seal")
+	_run(lung, 5.1)
+	var held := lung.breath
+	_run(lung, 3.0)
+	_check(lung.breath > held, "a chest seal gets his breath back")
+
+	var sore := _shot_in("forearm_l", false, [])
+	var before := MedVitals.target(sore)
+	sore.treat("morphine")
+	_run(sore, 2.1)
+	_check(sore.pain < 0.05 and MedVitals.target(sore)["heart"] < before["heart"], "morphine takes the pain and slows the heart")
+	sore.treat("morphine")
+	_run(sore, 2.1)
+	sore.treat("morphine")
+	_run(sore, 2.1)
+	_check(sore.dead, "a third quick dose kills")
+
+	var well := MedCasualty.new()
+	var read := MedVitals.target(well)
+	_check(read["heart"] == 75.0 and read["systolic"] == 120.0 and read["oxygen"] == 98.0, "a whole man reads 75, 120 and 98")
+	well.blood = 0.7 # 0.3 lost: 75 + 66 = 141, 120 - 0.15 x 250 = 82.5
+	read = MedVitals.target(well)
+	_check(absf(read["heart"] - 141.0) < 0.1 and absf(read["systolic"] - 82.5) < 0.1, "three tenths lost: fast pulse, low pressure")
+
+	# A whole operation by hand on the field: a torn thigh artery, with the pointer
+	var table := _shot_in("thigh_l", true, [])
+	var field := SurgeryField.new()
+	field.casualty = table
+	field.open(table.wounds[0])
+	field.tool = "suture"
+	field.press(field.targets()[0])
+	_check(table.wounds[0]["done"].is_empty(), "the wrong instrument does not count")
+	field.tool = "clamp"
+	field.press(field._bleeder())
+	field.tool = "suture"
+	for p in field.targets().duplicate():
+		field.press(p)
+	field.tool = "release"
+	field.press(field._bleeder())
+	_check(MedCasualty.repaired(table.wounds[0]) and table.bleeding() == 0.0, "clamp, four stitches and unclamp repair the artery")
+
+	var shin := MedCasualty.new(3)
+	shin.add_path([{"part": "shin_r", "deposit_j": 300.0, "depth": 0.1, "bone": true, "cut": false, "organs": [], "exit": false}])
+	shin.numbed = true
+	field.casualty = shin
+	field.open(shin.wounds[0])
+	for step in ["cut_open", "draw_out", "stitch", "set_bone", "cast"]:
+		_check(field.step_name() == step, "next is %s" % step)
+		field.tool = step
+		var t := field.targets().duplicate()
+		match step:
+			"cut_open", "draw_out":
+				field.press(t[0])
+				for i in range(1, 11):
+					field.drag(t[0].lerp(t[1], i / 10.0))
+			"stitch":
+				for p in t:
+					field.press(p)
+			"set_bone":
+				field.press(field._held)
+				field.drag(field._mouse + (t[0] - field._held))
+				field.release(field._mouse)
+			"cast":
+				field.press(field.middle())
+				for i in range(20):
+					field.drag(field.middle() + Vector2(90.0 if i % 2 == 0 else -90.0, 0.0))
+	_check(MedCasualty.repaired(shin.wounds[0]), "the bullet is out and the shin is set")
+	field.free()
+
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
