@@ -226,6 +226,14 @@ func bleeding() -> float:
 		sum += flow(w)
 	return sum
 
+## Coming upright after losing blood can drop him again. Returns whether it did. assumption: with more than
+## this lost, his heart cannot keep his head supplied for a while.
+func stood_up() -> bool:
+	if blood >= faint_blood() + 0.17:
+		return false
+	out_until = maxf(out_until, time + 15.0)
+	return true
+
 func condition() -> int:
 	if dead:
 		return DEAD

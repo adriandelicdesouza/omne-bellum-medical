@@ -360,6 +360,7 @@ func _finish() -> void:
 		view.seed_value = case[2]
 		root.add_child(view)
 		view.setup_man(man, casualty, vitals)
+		view.may_rise = false # these are about how he lies; getting up is tested after
 		view.live(0.001)
 		casualty.add_path([{"part": case[0], "deposit_j": 300.0, "depth": 0.1, "bone": case[1], "cut": false, "organs": [], "exit": true}])
 		casualty.dead = false
@@ -422,5 +423,74 @@ func _finish() -> void:
 	print("     %d of %d moments past 3 cm; shoulder past by %.1f, turned past by %.1f degrees" % [frames_over, frames_all, raised_past, turned_past])
 	_check(raised_past < 1.5 and turned_past < 1.5, "no shoulder leaves its range")
 	_check(not listed.is_empty() and deep[listed[0]] < 0.05 and frames_over < frames_all / 200, "no part of him goes into another or into the ground")
+	_gets_up(view_script)
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
+
+## A man shot, down, and left alone for forty seconds. Returns {view, casualty, up (whether he ended on his
+## feet), head (its height then), deep, raised, turned, step (the furthest any joint moved in one tick)}.
+func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, on_face: bool) -> Dictionary:
+	var man := Rifleman.new()
+	var casualty := MedCasualty.new(2)
+	var vitals := MedVitals.new()
+	var view: CasualtyView = view_script.new()
+	view.seed_value = 3
+	root.add_child(view)
+	view.setup_man(man, casualty, vitals)
+	view.live(0.001)
+	casualty.add_path([{"part": part, "deposit_j": 150.0, "depth": 0.1, "bone": bone, "cut": false, "organs": [], "exit": true}])
+	casualty.blood = blood
+	view._fall()
+	var out := {"deep": 0.0, "raised": 0.0, "turned": 0.0, "step": 0.0, "where": "", "rose": false, "fell_again": false}
+	var before := PackedVector3Array()
+	var stood := false
+	for i in range(40 * 30):
+		casualty.shock = minf(casualty.shock, 0.6)
+		casualty.blood = blood
+		casualty.step(1.0 / 30.0)
+		casualty.blood = blood
+		vitals.step(casualty, 1.0 / 30.0)
+		view.live(1.0 / 30.0)
+		if on_face and view.motion != null and i < 60:
+			view.motion.lie = "front"
+		if not view.rising.is_empty():
+			out["rose"] = true
+		if stood and view.limp != null:
+			out["fell_again"] = true
+		stood = stood or (bool(out["rose"]) and view.limp == null and view.rising.is_empty())
+		if view.limp == null:
+			var into: Basis = (view._turned[SoldierView.CHEST] as Basis).transposed()
+			for arm in [SoldierView.L_ARM, SoldierView.R_ARM]:
+				var a := PainMotion.shoulder_angles(into * (view._at[arm + 1] - view._at[arm]), into * (view._at[arm + 2] - view._at[arm + 1]), -1.0 if arm == SoldierView.L_ARM else 1.0)
+				out["raised"] = maxf(out["raised"], a[0] - PainMotion.shoulder_most(a[1]))
+			var through: Array = view.overlap()
+			if through[0] > out["deep"]:
+				out["deep"] = through[0]
+				out["where"] = through[1]
+		var now := PackedVector3Array()
+		for b in [SoldierView.HIPS, SoldierView.HEAD, SoldierView.L_HAND, SoldierView.R_HAND, SoldierView.L_FOOT, SoldierView.R_FOOT]:
+			now.append(view.joint(b))
+		if not before.is_empty() and (not view.rising.is_empty() or (stood and view.limp == null)):
+			for j in range(now.size()):
+				if now[j].distance_to(before[j]) > 0.2:
+					print("       jump %.2f joint %d at %.2f s rise %d blend %.2f" % [now[j].distance_to(before[j]), j, i / 30.0, view._rise_at if not view.rising.is_empty() else -1, view._blend])
+				out["step"] = maxf(out["step"], now[j].distance_to(before[j]))
+		before = now
+	out["up"] = view.limp == null and view.rising.is_empty()
+	out["head"] = view.joint(SoldierView.HEAD).y
+	view.queue_free()
+	return out
+
+func _gets_up(view_script: GDScript) -> void:
+	for case in [["a flesh wound in the arm, on his back", "forearm_r", false, 0.95, false], ["a flesh wound in the leg", "thigh_l", false, 0.9, false], ["a wound in the arm, on his face", "upper_arm_l", false, 0.92, true]]:
+		var got := _left_alone(view_script, case[1], case[2], case[3], case[4])
+		print("     %s: head %.2f m, %.3f m %s, moved %.2f m in a tick at most" % [case[0], got["head"], got["deep"], got["where"], got["step"]])
+		_check(got["up"] and got["head"] > 1.3, "with %s he gets up on his feet" % case[0])
+		_check(got["deep"] < 0.07 and got["raised"] < 1.5, "and nothing goes through him on the way")
+		_check(got["step"] < 0.25, "and nothing jumps")
+	var broken := _left_alone(view_script, "shin_l", true, 0.95, false)
+	_check(not broken["rose"] and not broken["up"] and broken["head"] < 0.8, "with a broken leg he stays down")
+	var pale := _left_alone(view_script, "forearm_r", false, 0.62, false)
+	_check(not pale["rose"], "bled nearly to fainting he does not try")
+	var light := _left_alone(view_script, "forearm_r", false, 0.73, false)
+	_check(light["rose"] and light["fell_again"], "with much blood gone he gets up and goes down again")

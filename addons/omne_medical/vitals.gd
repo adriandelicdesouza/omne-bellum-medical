@@ -77,5 +77,16 @@ func words(c: MedCasualty) -> String:
 		return "\"My leg! I can't stand on it.\""
 	return "\"I'm hit. Still with you.\""
 
+## Whether a man on the ground could get up by himself. assumption, all of it: awake and no more than
+## confused, no unrepaired broken leg or hip and no hit to the spine, blood well short of fainting, pain
+## he can bear (morphine helps) and breath enough.
+static func can_stand(c: MedCasualty) -> bool:
+	if c.dead or mind_of(c) > Mind.CONFUSED:
+		return false
+	for w in c.wounds:
+		if not MedCasualty.repaired(w) and (w["bone"] and (MedCasualty.zone(w["part"]) == "leg" or w["part"] in ["lower_torso", "groin"]) or "spine" in w["organs"]):
+			return false
+	return c.blood >= c.faint_blood() + 0.07 and c.pain * (1.0 - c.morphine * 0.85) < 0.5 and c.breath > 0.6
+
 static func open_leg(c: MedCasualty) -> bool:
 	return c.wounds.any(func(w: Dictionary) -> bool: return w["bone"] and MedCasualty.zone(w["part"]) == "leg" and not MedCasualty.repaired(w))

@@ -26,6 +26,18 @@ var _jerk_speed := Vector3.ZERO ## and how fast it is moving.
 var _clock: float = 0.0
 var _agony: float = 0.0 ## A burst of pain that fades: a cut, a slip, a tourniquet.
 var _bands: Array = [] ## [mesh, bone, where on the bone]
+const UP_AFTER: float = 8.0 ## assumption: how long a man lies before he tries to get up.
+var may_rise: bool = true
+var rising: Array = [] ## The poses he goes through to get up: [{hips, turned}, seconds to reach it].
+var _rise_at: int = 0
+var _rise_time: float = 0.0
+var _rise_slow: float = 1.0
+var _rise_facing := Vector3.FORWARD
+var _down_time: float = 0.0
+var _up_time: float = -1.0 ## Since he got up; below 0 while it does not count.
+var _blend: float = 0.0 ## From the last pose of getting up into standing,
+var _blend_from: Array[Transform3D] = [] ## which was this, in the world.
+var _unarmed: bool = false ## He fell and left his rifle.
 var _body: Dictionary = {} ## Frame: what is drawn there (BodySkin). The game's own skin is hidden.
 
 func setup_man(p_man: Rifleman, p_casualty: MedCasualty, p_vitals: MedVitals) -> void:
@@ -50,6 +62,11 @@ func renew() -> void:
 	motion = null
 	_dragged = 0.0
 	_lift = 0.0
+	rising = []
+	_down_time = 0.0
+	_up_time = -1.0
+	_blend = 0.0
+	_unarmed = false
 	_dead_for = 0.0
 	_jerk = Vector3.ZERO
 	_jerk_speed = Vector3.ZERO
@@ -164,7 +181,7 @@ func skin_meshes() -> Array:
 	return out
 
 func show_weapon(on: bool) -> void:
-	_gun.visible = on and limp == null
+	_gun.visible = on and limp == null and not _unarmed
 
 # ------------------------------------------------------------------ living
 
@@ -177,11 +194,20 @@ func live(delta: float) -> void:
 	_jerk += _jerk_speed * delta
 	_jerk = _jerk.limit_length(0.5)
 	var awake := vitals.mind <= MedVitals.Mind.PAIN_ONLY
-	if limp == null and (vitals.mind >= MedVitals.Mind.PAIN_ONLY or MedVitals.open_leg(casualty)):
+	if limp == null and (vitals.mind >= MedVitals.Mind.PAIN_ONLY or MedVitals.open_leg(casualty) or (not rising.is_empty() and not MedVitals.can_stand(casualty))):
 		_fall()
-	if limp == null:
+	if not rising.is_empty():
+		_rise_step(delta)
+	elif limp == null:
 		update_pose(delta, true)
 		_react(awake)
+		if _blend > 0.0:
+			_settle(delta)
+		if _up_time >= 0.0:
+			_up_time += delta
+			if _up_time > 4.0:
+				_up_time = -1.0
+				casualty.stood_up()
 	else:
 		_on_the_ground(delta, awake)
 	_draw_body()
@@ -226,11 +252,21 @@ func _react(awake: bool) -> void:
 	_joint(HEAD, was * turn * Basis(Vector3.RIGHT, -bow * 0.6 + _jerk.z))
 	for b in [L_SHOULDER, R_SHOULDER, L_ARM, R_ARM]:
 		_joint(b, _turned[CHEST])
+	var hurt_leg := 0.0
+	for w in casualty.wounds:
+		if MedCasualty.zone(w["part"]) == "leg" and not MedCasualty.repaired(w):
+			hurt_leg = -1.0 if String(w["part"]).ends_with("_l") else 1.0
+	if hurt_leg != 0.0: # down and over onto the good one, dipping at each breath
+		_at[HIPS] += Vector3(-hurt_leg * 0.06, -0.07 - absf(sin(_clock * 2.2)) * 0.02, 0.0)
+		for b in [SPINE, CHEST, NECK, HEAD, L_SHOULDER, R_SHOULDER, L_ARM, R_ARM]:
+			_joint(b, _turned[b])
 	# Feet stay where they are
 	for thigh in [L_THIGH, R_THIGH]:
 		var side := -1.0 if thigh == L_THIGH else 1.0
 		var foot := _at[thigh + 2]
 		var foot_turn := _turned[thigh + 2]
+		if hurt_leg == side: # little weight on it
+			foot += Vector3(side * 0.02, 0.025, -0.05)
 		_joint(thigh, Basis.IDENTITY)
 		_reach(thigh, foot, Vector3(side * 0.16, 0.1, -1.0), foot_turn)
 	var clutch := awake and not sore.is_empty() and (pain > 0.12 or MedCasualty.kind(sore) != MedCasualty.Kind.FLESH)
@@ -238,19 +274,23 @@ func _react(awake: bool) -> void:
 	for upper in [L_ARM, R_ARM]:
 		var side := -1.0 if upper == L_ARM else 1.0
 		var goal: Vector3 = arms[upper + 2][0] + _jerk * 0.3 + shake
+		if _unarmed: # nothing to hold: the arms hang, or one goes to the bad leg
+			goal = _at[HIPS] + Vector3(side * 0.24, -0.06, -0.02)
+			if hurt_leg == side:
+				goal = _at[HIPS] + Vector3(side * 0.14, -0.20, -0.10)
 		if clutch:
 			var at_wound: Vector3 = into * _wound_spot(sore)
 			var own_arm: bool = sore["part"].ends_with("_l" if upper == L_ARM else "_r") and MedCasualty.zone(sore["part"]) == "arm"
 			if not own_arm:
 				goal = at_wound + Vector3(side * 0.05, 0.0, -0.07)
 		var pole := _turned[CHEST] * Vector3(side * 0.7, -0.7, 0.2)
-		if clutch:
+		if clutch or _unarmed:
 			_clear_arm(upper, goal, pole)
 		else:
 			_reach(upper, goal, pole, arms[upper + 2][1])
 			_limit_shoulder(upper)
 	_show()
-	_gun.visible = _gun.visible and not clutch
+	_gun.visible = _gun.visible and not clutch and not _unarmed
 
 func _fall() -> void:
 	var here := global_transform
@@ -262,6 +302,12 @@ func _fall() -> void:
 	limp.buckle(man.ahead(), 0.3)
 	limp.strike(joint(CHEST), global_basis * _jerk_speed * 0.5)
 	_gun.visible = false
+	motion = null
+	rising = []
+	_down_time = 0.0
+	_up_time = -1.0
+	_blend = 0.0
+	_unarmed = true
 
 ## Down: the game's ragdoll carries the fall. Once he has landed, what he does with his own strength
 ## takes over from how it left him (PainMotion). However he is posed, no joint goes past its range.
@@ -286,6 +332,10 @@ func _on_the_ground(delta: float, awake: bool) -> void:
 		"air": casualty.breath, "zone": zone, "side": side, "part": "" if sore.is_empty() else String(sore["part"]), "awake": awake and not casualty.dead, "dead": casualty.dead,
 		"brain": not casualty.dead and casualty.wounds.any(func(w: Dictionary) -> bool: return "brain" in w["organs"]),
 	}
+	_down_time += delta
+	if may_rise and awake and _down_time > UP_AFTER and motion.doing != "turn" and MedVitals.can_stand(casualty):
+		_start_rising()
+		return
 	if casualty.dead:
 		_dead_for += delta
 		if _dead_for > 4.0:
@@ -670,3 +720,133 @@ func _lie() -> void:
 		_turned[top] = _frame(turn * (limp.at[p + 1] - limp.at[p]), side) * _frame(_rest[top + 1] - _rest[top], usual).transposed()
 		_joint(top + 1, _frame(turn * (limp.at[p + 2] - limp.at[p + 1]), side) * _frame(_rest[top + 2] - _rest[top + 1], usual).transposed())
 		_joint(top + 2, _turned[top + 1])
+
+# ------------------------------------------------------------------ getting up
+
+## One pose of getting up: the hips, how far he leans forward, the bend of back and neck, [flexion, abduction,
+## knee] of each leg and where the hands go.
+func _key(hips_at: Vector3, lean: float, spine: float, neck: float, left: Array, right: Array, hands: Array) -> Dictionary:
+	var facing := Basis.looking_at(_rise_facing, Vector3.UP)
+	_at[HIPS] = hips_at
+	_turned[HIPS] = facing * Basis(Vector3.RIGHT, -deg_to_rad(lean))
+	_joint(SPINE, _turned[HIPS] * Basis(Vector3.RIGHT, -deg_to_rad(spine * 0.5)))
+	_joint(CHEST, _turned[HIPS] * Basis(Vector3.RIGHT, -deg_to_rad(spine)))
+	_joint(NECK, _turned[CHEST] * Basis(Vector3.RIGHT, -deg_to_rad(neck * 0.5)))
+	_joint(HEAD, _turned[CHEST] * Basis(Vector3.RIGHT, -deg_to_rad(neck)))
+	for b in [L_SHOULDER, R_SHOULDER, L_ARM, R_ARM]:
+		_joint(b, _turned[CHEST])
+	_set_leg(L_THIGH, left[0], left[1], 0.0, left[2], 10.0)
+	_set_leg(R_THIGH, right[0], right[1], 0.0, right[2], 10.0)
+	for thigh in [L_THIGH, R_THIGH, L_THIGH]:
+		_leg_off_ground(thigh, _floor_y())
+	for n in range(2):
+		var side := -1.0 if n == 0 else 1.0
+		_clear_arm(L_ARM if n == 0 else R_ARM, hands[n], facing * Vector3(side * 0.8, -0.3, 0.6))
+	return _snapshot()
+
+func _snapshot() -> Dictionary:
+	return {"hips": _at[HIPS], "turned": _turned.duplicate()}
+
+## From lying: on his face he comes to hands and knees, otherwise he sits up; then one knee, then up. The
+## good leg is the one he puts his foot down with.
+func _start_rising() -> void:
+	var from := _snapshot()
+	var on_face := motion.lie == "front"
+	_rise_facing = _heading if on_face else -_heading
+	_rise_slow = 1.0 / clampf((casualty.blood - 0.55) * 3.0, 0.4, 1.0)
+	var bad := 0.0
+	for w in casualty.wounds:
+		if MedCasualty.zone(w["part"]) == "leg" and not MedCasualty.repaired(w):
+			bad = -1.0 if String(w["part"]).ends_with("_l") else 1.0
+	var good := 1.0 if bad <= 0.0 else -1.0
+	var floor_y := _floor_y()
+	var at := Vector3(_at[HIPS].x, floor_y, _at[HIPS].z)
+	var f := _rise_facing
+	var r: Vector3 = Basis.looking_at(f, Vector3.UP).x
+	motion = null
+	var first: Dictionary
+	if on_face:
+		first = _key(at + Vector3.UP * 0.47, 78.0, -6.0, -35.0, [78.0, 6.0, 90.0], [78.0, 6.0, 90.0],
+			[at + f * 0.45 - r * 0.20 + Vector3.UP * 0.04, at + f * 0.45 + r * 0.20 + Vector3.UP * 0.04])
+	else:
+		first = _key(at + Vector3.UP * 0.14, -12.0, 30.0, 12.0, [88.0, 8.0, 25.0], [88.0, 8.0, 25.0],
+			[at - f * 0.18 - r * 0.28 + Vector3.UP * 0.04, at - f * 0.18 + r * 0.28 + Vector3.UP * 0.04])
+	var step: Array = [105.0, 8.0, 100.0]
+	var kneel: Array = [8.0, 6.0, 95.0]
+	var knee := _key(at + Vector3.UP * 0.45 + f * 0.05, 15.0, 14.0, -5.0, step if good < 0.0 else kneel, step if good > 0.0 else kneel,
+		[at + f * 0.34 - r * 0.20 + Vector3.UP * (0.45 if good < 0.0 else 0.04), at + f * 0.34 + r * 0.20 + Vector3.UP * (0.45 if good > 0.0 else 0.04)])
+	var strong: Array = [72.0, 8.0, 65.0]
+	var weak: Array = [55.0, 8.0, 62.0]
+	var crouch := _key(at + Vector3.UP * 0.72 + f * 0.10, 32.0, 12.0, -10.0, strong if good < 0.0 else weak, strong if good > 0.0 else weak,
+		[at + f * 0.32 - r * 0.20 + Vector3.UP * 0.55, at + f * 0.32 + r * 0.20 + Vector3.UP * 0.55])
+	rising = [[from, 0.0], [first, 1.7], [knee, 1.5], [crouch, 1.3]]
+	_rise_at = 1
+	_rise_time = 0.0
+	limp = null
+	_pose_between(from, from, 0.0)
+
+func _pose_between(a: Dictionary, b: Dictionary, k: float) -> void:
+	_at[HIPS] = (a["hips"] as Vector3).lerp(b["hips"], k)
+	_turned[HIPS] = (a["turned"][HIPS] as Basis).orthonormalized().slerp((b["turned"][HIPS] as Basis).orthonormalized(), k)
+	for i in range(1, _turned.size()):
+		_joint(i, (a["turned"][i] as Basis).orthonormalized().slerp((b["turned"][i] as Basis).orthonormalized(), k))
+
+func _rise_step(delta: float) -> void:
+	_rise_time += delta / _rise_slow
+	while _rise_time >= float(rising[_rise_at][1]) and _rise_at < rising.size() - 1:
+		_rise_time -= float(rising[_rise_at][1])
+		_rise_at += 1
+	var k := minf(1.0, _rise_time / float(rising[_rise_at][1]))
+	_pose_between(rising[_rise_at - 1][0], rising[_rise_at][0], smoothstep(0.0, 1.0, k))
+	var floor_y := _floor_y()
+	for upper in [L_ARM, R_ARM]:
+		_clear_arm(upper, _at[upper + 2], _at[upper + 1] - _at[upper].lerp(_at[upper + 2], 0.5))
+	var caps := capsules()
+	var sunk := 0.0
+	for name in caps:
+		sunk = maxf(sunk, SelfBlock.under(caps[name], floor_y) - SelfBlock.MARGIN)
+	for i in range(_at.size()):
+		_at[i].y += sunk
+	_show()
+	if _rise_at == rising.size() - 1 and k >= 1.0:
+		_stand()
+
+## Up: from here the game's standing body carries on, where he is and facing the way he rose.
+func _stand() -> void:
+	_blend_from.clear()
+	for b in range(_at.size()):
+		_blend_from.append(_bone(b))
+	var under := joint(HIPS)
+	var facing := global_basis * _rise_facing
+	man.pos = Vector3(under.x, _ground.height(under.x, under.z), under.z)
+	man.yaw = atan2(-facing.x, -facing.z)
+	man.stance = 1.0 # on his feet
+	_shown_pos = man.pos + Vector3(0.0, InfantrySim.BODY_CENTER_M, 0.0)
+	_last_pos = _shown_pos
+	_speed = 0.0
+	_prone = 0.0
+	_crouch = 0.0
+	_waited = 0.0
+	global_position = man.pos
+	rotation = Vector3(0.0, man.yaw, 0.0)
+	rising = []
+	_jerk = Vector3.ZERO
+	_jerk_speed = Vector3.ZERO
+	_blend = 1.0
+	_up_time = 0.0
+	update_pose(1.0 / 60.0, true)
+	_react(true)
+	_settle(0.0)
+
+## Eases from the last pose of getting up into the standing one.
+func _settle(delta: float) -> void:
+	_blend = maxf(0.0, _blend - delta / 1.1)
+	var k := smoothstep(0.0, 1.0, _blend)
+	var into := global_transform.affine_inverse()
+	_at[HIPS] = _at[HIPS].lerp(into * _blend_from[HIPS].origin, k)
+	_turned[HIPS] = _turned[HIPS].orthonormalized().slerp((into.basis * _blend_from[HIPS].basis).orthonormalized(), k)
+	for i in range(1, _turned.size()):
+		_joint(i, _turned[i].orthonormalized().slerp((into.basis * _blend_from[i].basis).orthonormalized(), k))
+	for upper in [L_ARM, R_ARM]:
+		_limit_shoulder(upper)
+	_show()
