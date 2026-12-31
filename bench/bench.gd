@@ -229,6 +229,7 @@ func _happened() -> void:
 	casualty.events.clear()
 
 func _process(delta: float) -> void:
+	PhysicsServer3D.set_active(not paused)
 	if not paused:
 		advance(delta * speed)
 		view.live(delta)
@@ -479,6 +480,11 @@ func _colour_inside() -> void:
 func _write() -> void:
 	var lines: PackedStringArray = [last, vitals.words(casualty),
 		"Blood %d%%   losing %.1f%% a second%s" % [roundi(casualty.blood * 100.0), casualty.bleeding() * 100.0, "" if casualty.action.is_empty() else "   treating: %.0f s" % ceilf(float(casualty.action.get("left", 0.0)))]]
+	if view.rising != "":
+		lines.append({"look": "He is looking round and drawing his limbs in: he means to get up.", "test": "He is trying his weight.",
+			"gather": "Getting up: onto hands and knees.", "kneel": "Getting up: one knee.", "crouch": "Getting up: rising.", "stand": "Getting up: straightening."}[view.rising])
+	elif view.phys != null and view.falls_back > 0:
+		lines.append("He tried to get up and could not.")
 	if not _surgery.visible:
 		lines.append("")
 		lines.append_array(casualty.describe(BodyModel.WORDS))

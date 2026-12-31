@@ -25,7 +25,7 @@ Open the folder in Godot 4.8 and press F5. Pick what is in your hand from the ba
 
 Right drag walks round him, the wheel goes nearer and further, Space stops time.
 
-Tests: `godot --headless --import`, then `godot --headless -s tests/run_tests.gd`.
+Tests: `godot --headless --import`, then `godot --headless --fixed-fps 120 -s tests/run_tests.gd`.
 
 ## Layout
 

@@ -25,7 +25,7 @@ run_godot() {
 git -C "$REPO_ROOT" archive --prefix=src/ HEAD | tar -x -C "$WORK"
 SRC="$WORK/src"
 run_godot --import --path "$SRC"
-run_godot --path "$SRC" -s res://tests/run_tests.gd
+run_godot --fixed-fps 120 --path "$SRC" -s res://tests/run_tests.gd
 run_godot --path "$SRC" --script res://tools/engine_license.gd -- "$WORK/GODOT-LICENSE.txt"
 
 # One zip for ordinary PCs and one for Windows on Arm.
