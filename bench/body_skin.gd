@@ -86,6 +86,7 @@ static func build(parent: Node3D) -> Dictionary:
 		var m := MeshInstance3D.new()
 		m.mesh = mesh(frame)
 		m.material_override = material()
+		m.layers = 2 # cloth and skin take the stains, the ground takes the pools
 		m.top_level = true
 		parent.add_child(m)
 		out[frame] = m
@@ -100,5 +101,6 @@ static func build(parent: Node3D) -> Dictionary:
 		own.albedo_color = spot[2]
 		bit.material_override = own
 		bit.position = spot[0]
+		bit.layers = 2
 		(out["head"] as Node3D).add_child(bit)
 	return out

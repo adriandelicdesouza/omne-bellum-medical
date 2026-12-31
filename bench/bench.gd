@@ -42,6 +42,7 @@ var speed: float = 1.0
 var _arms: Array = []
 var _organs := Node3D.new()
 var _marks := Node3D.new()
+var gore := BenchGore.new() ## Blood, which can be switched off.
 var _text := Label.new()
 var _surgery := VBoxContainer.new()
 var _hands: Dictionary = {}
@@ -58,6 +59,8 @@ func _ready() -> void:
 	dress(kit)
 	add_child(_organs)
 	add_child(_marks)
+	add_child(gore)
+	gore.setup(view, casualty, vitals)
 	add_child(camera)
 	camera.fov = 45.0
 	camera.current = true
@@ -126,6 +129,8 @@ func _build_hud() -> void:
 	_choice(other, BLOWS.map(func(b: Array) -> String: return b[0]), blow_index, func(i: int) -> void: blow_index = i)
 	_choice(other, ["Standing", "Kneeling", "Lying"], 0, func(i: int) -> void: set_stance([1.0, 0.5, 0.0][i]))
 	_choice(other, ["Basic", "Standard", "Elaborate"], 2, func(i: int) -> void: casualty.level = i)
+	var blood := _button(other, "Blood", func() -> void: show_blood(not gore.on), true)
+	blood.button_pressed = gore.on
 	var who := _button(other, "Medic", func() -> void: medic = not medic, true)
 	who.button_pressed = medic
 	_button(other, "Inside view", func() -> void: set_inside(not inside_view))
@@ -207,6 +212,8 @@ func advance(seconds: float) -> void:
 		vitals.step(casualty, dt)
 		left -= 0.1
 	_happened()
+	gore.step(seconds)
+	_place_marks()
 
 ## Shows on the body what has happened to the record.
 func _happened() -> void:
@@ -256,6 +263,8 @@ func shoot(from: Vector3, dir: Vector3) -> void:
 		var added := casualty.wounds.size() - before
 		for i in range(before, casualty.wounds.size()):
 			casualty.wounds[i]["pin"] = view.pin(entry.lerp(exit, float(i - before) / maxf(1.0, added)))
+		if added > 0:
+			gore.burst(entry, exit, dir, casualty.wounds[before + added - 1]["exit"] and shot["stopped_by"] == "", clampf(shot["speed"] / 900.0, 0.2, 1.0))
 		for face in shot["armor"]:
 			if not face["stopped"]:
 				told.append("Through the %s." % face["name"])
@@ -388,6 +397,7 @@ func clear() -> void:
 	dress(kit)
 	vitals.reset()
 	view.renew()
+	gore.clear()
 	field.wound = {}
 	for c in _marks.get_children():
 		c.queue_free()
@@ -401,6 +411,12 @@ func set_stance(stance: float) -> void:
 func set_inside(on: bool) -> void:
 	inside_view = on
 	_refresh()
+
+## Blood on or off: spray, stains, pools and the wounds themselves.
+func show_blood(on: bool) -> void:
+	gore.set_on(on)
+	gore.visible = on and not inside_view
+	_marks.visible = on
 
 func _unshaded(colour: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -441,6 +457,7 @@ func _refresh() -> void:
 	if inside_view:
 		_colour_inside()
 	view.show_weapon(not inside_view)
+	gore.visible = gore.on and not inside_view
 	_place_inside()
 
 func _colour_inside() -> void:

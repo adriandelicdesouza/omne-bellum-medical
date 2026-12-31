@@ -36,6 +36,10 @@ func _initialize() -> void:
 	var joints := view.hit_joints()
 	var at: int = {"thigh_l": HitBody.L_THIGH, "thigh_r": HitBody.R_THIGH, "shin_r": HitBody.R_SHIN, "forearm_r": HitBody.R_FOREARM, "head": HitBody.HEAD}.get(spec["part"], HitBody.HIPS)
 	casualty.wounds[0]["pin"] = view.pin(joints[at].lerp(joints[at + 1], 0.45) if at != HitBody.HEAD and at != HitBody.HIPS else joints[at])
+	var front: Vector3 = bench.man.ahead()
+	var spot: Vector3 = view.pinned(casualty.wounds[0]["pin"])
+	casualty.wounds[0]["pin"] = view.pin(spot + front * 0.07) # on his skin, not at the bone
+	bench.gore.burst(spot + front * 0.07, spot - front * 0.07, -front, true, 1.0)
 	view._fall() # takes his legs from under him
 	casualty.pain = 0.9
 	var every := 1.0
@@ -54,7 +58,7 @@ func _initialize() -> void:
 			clock += dt
 		for v in range(3):
 			var middle := view.joint(SoldierView.CHEST).lerp(view.joint(SoldierView.HIPS), 0.6)
-			var front: Vector3 = bench.man.ahead().rotated(Vector3.UP, VIEWS[v][0])
+			front = bench.man.ahead().rotated(Vector3.UP, VIEWS[v][0])
 			bench.camera.position = middle + (front * cos(VIEWS[v][1]) + Vector3.UP * sin(VIEWS[v][1])) * 2.6
 			bench.camera.look_at(middle)
 			await process_frame
