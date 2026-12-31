@@ -38,12 +38,14 @@ var _up_time: float = -1.0 ## Since he got up; below 0 while it does not count.
 var _blend: float = 0.0 ## From the last pose of getting up into standing,
 var _blend_from: Array[Transform3D] = [] ## which was this, in the world.
 var _unarmed: bool = false ## He fell and left his rifle.
+var _home: Array = [] ## [where he stood, which way], for the next man.
 var _body: Dictionary = {} ## Frame: what is drawn there (BodySkin). The game's own skin is hidden.
 
 func setup_man(p_man: Rifleman, p_casualty: MedCasualty, p_vitals: MedVitals) -> void:
 	man = p_man
 	casualty = p_casualty
 	vitals = p_vitals
+	_home = [man.pos, man.yaw]
 	setup("casualty")
 	scale = Vector3.ONE # bullets meet him at the size HitBody gives
 	for m in _skeleton.find_children("*", "MeshInstance3D", true, false):
@@ -58,6 +60,13 @@ func _draw_body() -> void:
 
 ## Back on his feet, unhurt.
 func renew() -> void:
+	_unarmed = false
+	_gun.visible = true
+	man.pos = _home[0]
+	man.yaw = _home[1]
+	_shown_pos = man.pos + Vector3(0.0, InfantrySim.BODY_CENTER_M, 0.0)
+	_last_pos = _shown_pos
+	rotation = Vector3(0.0, man.yaw, 0.0)
 	limp = null
 	motion = null
 	_dragged = 0.0

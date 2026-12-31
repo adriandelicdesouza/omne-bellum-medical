@@ -425,6 +425,7 @@ func _finish() -> void:
 	_check(not listed.is_empty() and deep[listed[0]] < 0.05 and frames_over < frames_all / 200, "no part of him goes into another or into the ground")
 	_gets_up(view_script)
 	_bleeds_to_see(view_script)
+	_every_behaviour(view_script)
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
 
@@ -543,3 +544,67 @@ func _bleeds_to_see(view_script: GDScript) -> void:
 	_check(gore.drops() == 0 and gore.marks() == 0 and gore.pool_widths().is_empty(), "a new man starts clean")
 	view.queue_free()
 	gore.queue_free()
+
+## Upright with his rifle and flinching, then every behaviour on every side he can lie on: nothing passes through
+## him or the ground, and no shoulder leaves its range.
+func _every_behaviour(view_script: GDScript) -> void:
+	var out := {"deep": 0.0, "where": "", "past": 0.0, "over": 0, "all": 0}
+	var measure := func(view: CasualtyView, count_overlap: bool) -> void:
+		var into: Basis = (view._turned[SoldierView.CHEST] as Basis).transposed()
+		for arm in [SoldierView.L_ARM, SoldierView.R_ARM]:
+			var a := PainMotion.shoulder_angles(into * (view._at[arm + 1] - view._at[arm]), into * (view._at[arm + 2] - view._at[arm + 1]), -1.0 if arm == SoldierView.L_ARM else 1.0)
+			out["past"] = maxf(out["past"], a[0] - PainMotion.shoulder_most(a[1]))
+			if not is_nan(a[2]):
+				out["past"] = maxf(out["past"], maxf(a[2] - PainMotion.TURN_OUT, -PainMotion.TURN_IN - a[2]))
+		if not count_overlap:
+			return
+		var through: Array = view.overlap()
+		out["all"] += 1
+		if through[0] > 0.03:
+			out["over"] += 1
+		if through[0] > out["deep"]:
+			out["deep"] = through[0]
+			out["where"] = through[1]
+	for roll in [0.0, 180.0, 80.0, -80.0]:
+		var man := Rifleman.new()
+		var casualty := MedCasualty.new(4)
+		var vitals := MedVitals.new()
+		var view: CasualtyView = view_script.new()
+		view.seed_value = 9
+		root.add_child(view)
+		view.setup_man(man, casualty, vitals)
+		view.may_rise = false
+		view.live(0.001)
+		view.wince(1.0)
+		for i in range(30):
+			view.live(1.0 / 30.0)
+			measure.call(view, false)
+		casualty.add_path([{"part": "thigh_r", "deposit_j": 200.0, "depth": 0.1, "bone": true, "cut": false, "organs": [], "exit": true}])
+		casualty.dead = false
+		casualty.shock = 0.0
+		view._fall()
+		for i in range(150):
+			view.live(1.0 / 30.0)
+		if view.motion == null:
+			view._take_up()
+		for doing in ["stunned", "curl", "arch", "hug_leg", "cradle", "hold_head", "rock", "prop", "reach", "drag", "rest", "stiff", "limp"]:
+			var from := view.motion.angle.duplicate()
+			from[PainMotion.ROLL] = roll
+			view.motion.start(from)
+			view.motion.doing = doing
+			view.motion.stiffness = 40.0
+			for i in range(90):
+				view.motion._left = 5.0
+				casualty.pain = 0.9
+				casualty.shock = 0.0
+				casualty.blood = 0.9
+				if doing == "stiff" or doing == "limp":
+					view.motion.doing = doing
+					view.motion._pose({"breaths": 20.0, "side": 1.0, "zone": "leg", "air": 1.0})
+				view.live(1.0 / 30.0)
+				if i > 20:
+					measure.call(view, true)
+		view.queue_free()
+	print("     every behaviour: %.3f m %s at most, %d of %d past 3 cm, shoulders past by %.1f degrees" % [out["deep"], out["where"], out["over"], out["all"], out["past"]])
+	_check(out["past"] < 1.5, "standing or lying, in every behaviour, no shoulder leaves its range")
+	_check(out["deep"] < 0.06 and out["over"] < out["all"] / 100, "and in none of them does he pass through himself or the ground")
