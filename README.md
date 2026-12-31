@@ -5,8 +5,8 @@ The design is in [SPEC.md](SPEC.md).
 
 ## Where it stands
 
-Version 0.2: wounds, bleeding, breath, morphine and plasma; a body that reacts, falls and struggles; a patient
-monitor; treatment and surgery done with the mouse. The game does not use the addon yet.
+Version 0.3: wounds tracked layer by layer through skin, muscle, bone and organs; blunt trauma; body armour by era;
+pain that moves him; a patient monitor; treatment and surgery done with the mouse. The game does not use the addon yet.
 
 ## Run it
 
@@ -19,6 +19,7 @@ Open the folder in Godot 4.8 and press F5. Pick what is in your hand from the ba
 | Bandage, Tourniquet, Pack, Chest seal | The wound to treat |
 | Morphine, Plasma | Him. A second dose of morphine too soon stops his breathing for a while, a third kills |
 | Surgery | A wound, to open it close up. Take an instrument from the tray and use it on the wound |
+| Blunt blow | Him. The force is picked in the second row, as is the armour he wears |
 
 Right drag walks round him, the wheel goes nearer and further, Space stops time.
 

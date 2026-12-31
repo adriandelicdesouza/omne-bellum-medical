@@ -2,14 +2,16 @@ extends Node3D
 ## The test bench: one casualty. Pick what is in your hand from the bar below and click on him.
 
 const RANGES: Array[float] = [10.0, 50.0, 100.0, 300.0, 500.0]
-const COLOURS: Dictionary = {"brain": Color(0.72, 0.55, 0.55), "heart": Color(0.55, 0.06, 0.07), "lung": Color(0.74, 0.45, 0.45),
+const COLOURS: Dictionary = {"vein": Color(0.20, 0.24, 0.62), "spleen": Color(0.45, 0.16, 0.28), "kidney": Color(0.52, 0.22, 0.14),
+	"stomach": Color(0.80, 0.55, 0.50), "bladder": Color(0.85, 0.75, 0.35), "airway": Color(0.55, 0.75, 0.80), "brain": Color(0.72, 0.55, 0.55), "heart": Color(0.55, 0.06, 0.07), "lung": Color(0.74, 0.45, 0.45),
 	"liver": Color(0.36, 0.13, 0.09), "gut": Color(0.70, 0.52, 0.36), "artery": Color(0.80, 0.08, 0.06), "spine": Color(0.80, 0.76, 0.62), "bone": Color(0.80, 0.76, 0.62)}
 const STRUCK := Color(1.0, 0.82, 0.1)
 const TRACK := Color(0.95, 0.97, 1.0)
 ## What can be in your hand: [id, button].
 const HANDS: Array = [["shoot", "Rifle"], ["check", "Check"], ["bandage", "Bandage"], ["tourniquet", "Tourniquet"], ["pack", "Pack"],
-	["seal", "Chest seal"], ["morphine", "Morphine"], ["plasma", "Plasma"], ["surgery", "Surgery"]]
-const HINTS: Dictionary = {"shoot": "Click on him to shoot.", "check": "Click a wound to look at it.", "bandage": "Click the wound to bandage it.",
+	["seal", "Chest seal"], ["morphine", "Morphine"], ["plasma", "Plasma"], ["surgery", "Surgery"], ["strike", "Blunt blow"]]
+const BLOWS: Array = [["a punch, 60 J", 60.0], ["a rifle butt, 130 J", 130.0], ["a fall or debris, 300 J", 300.0], ["blast throw, 700 J", 700.0]] ## assumption
+const HINTS: Dictionary = {"strike": "Click where the blow lands.", "shoot": "Click on him to shoot.", "check": "Click a wound to look at it.", "bandage": "Click the wound to bandage it.",
 	"tourniquet": "Click the wound on an arm or leg.", "pack": "Click the wound to pack it (medic).", "seal": "Click the hole in his chest.",
 	"morphine": "Click him to give morphine.", "plasma": "Click him to give plasma (medic).", "surgery": "Click the wound to operate on."}
 
@@ -24,6 +26,11 @@ var inside_view: bool = false
 var hand: String = "shoot"
 var arm_index: int = 0
 var range_index: int = 1
+var kit: String = "ww2"
+var worn: Array = []
+var blow_index: int = 1
+var _shells: Array = [] ## [mesh, frame name]
+var _struck_shown: int = -1
 var turn: float = 0.6
 var tilt: float = 0.45
 var away: float = 3.0
@@ -48,6 +55,7 @@ func _ready() -> void:
 	add_child(view)
 	view.setup_man(man, casualty, vitals)
 	view.live(0.001)
+	dress(kit)
 	add_child(_organs)
 	add_child(_marks)
 	add_child(camera)
@@ -113,6 +121,9 @@ func _build_hud() -> void:
 	bar.add_child(other)
 	_choice(other, _arms.map(func(a: String) -> String: return SmallArms.arm(a)["name"]), 0, func(i: int) -> void: arm_index = i)
 	_choice(other, RANGES.map(func(r: float) -> String: return "from %d m" % roundi(r)), 1, func(i: int) -> void: range_index = i)
+	var kits: Array = MedArmor.book()["kits"].keys()
+	_choice(other, kits.map(func(k: String) -> String: return MedArmor.book()["kits"][k]["name"]), kits.find(kit), func(i: int) -> void: dress(kits[i]))
+	_choice(other, BLOWS.map(func(b: Array) -> String: return b[0]), blow_index, func(i: int) -> void: blow_index = i)
 	_choice(other, ["Standing", "Kneeling", "Lying"], 0, func(i: int) -> void: set_stance([1.0, 0.5, 0.0][i]))
 	_choice(other, ["Basic", "Standard", "Elaborate"], 2, func(i: int) -> void: casualty.level = i)
 	var who := _button(other, "Medic", func() -> void: medic = not medic, true)
@@ -206,8 +217,6 @@ func _happened() -> void:
 				last = "Done."
 				if e[1] == "morphine" or e[1] == "plasma":
 					view.wince(0.3)
-				if inside_view:
-					_refresh()
 			"died":
 				last = "He has died."
 	casualty.events.clear()
@@ -220,12 +229,11 @@ func _process(delta: float) -> void:
 	else:
 		_happened()
 	_place_marks()
+	_place_inside()
 	_since += delta
 	if _since > 0.15:
 		_since = 0.0
 		_write()
-		if inside_view:
-			_refresh()
 	var middle := view.joint(SoldierView.CHEST).lerp(view.joint(SoldierView.HIPS), 0.5)
 	var front := man.ahead().rotated(Vector3.UP, turn) # turn 0 looks at his front
 	camera.position = middle + (front * cos(tilt) + Vector3.UP * sin(tilt)) * away
@@ -234,30 +242,91 @@ func _process(delta: float) -> void:
 	camera.h_offset = -0.28 * away if _surgery.visible else 0.0
 
 func shoot(from: Vector3, dir: Vector3) -> void:
-	var shot := BenchShot.fire(man, from, dir, _arms[arm_index], RANGES[range_index], view.hit_joints())
+	var shot := BenchShot.fire(man, from, dir, _arms[arm_index], RANGES[range_index], view.hit_joints(), view.anatomy_frames(), worn)
 	if not shot["hit"]:
 		last = "Missed."
-	elif shot["helmet"]:
-		last = "The helmet stopped it."
-		view.struck(shot["entry"], dir * 1.5, 0.4)
-	elif (shot["path"] as Array).is_empty():
-		last = "It only broke the skin."
 	else:
 		var before := casualty.wounds.size()
-		casualty.add_path(shot["path"])
-		last = "Hit at %d m/s." % roundi(shot["speed"])
+		var told: PackedStringArray = []
+		if not (shot["path"] as Array).is_empty():
+			casualty.add_path(shot["path"])
+			told.append("Hit at %d m/s." % roundi(shot["speed"]))
 		var entry: Vector3 = shot["entry"]
 		var exit: Vector3 = shot["exit"]
+		var added := casualty.wounds.size() - before
 		for i in range(before, casualty.wounds.size()):
-			var k := float(i - before) / maxf(1.0, casualty.wounds.size() - before)
-			casualty.wounds[i]["pin"] = view.pin(entry.lerp(exit, k))
+			casualty.wounds[i]["pin"] = view.pin(entry.lerp(exit, float(i - before) / maxf(1.0, added)))
+		for face in shot["armor"]:
+			if not face["stopped"]:
+				told.append("Through the %s." % face["name"])
+				continue
+			told.append("%s by the %s." % ["Turned" if face["glanced"] else "Stopped", face["name"]])
+			var bruise := casualty.add_blunt(face["part"], face["behind_j"], "behind the " + String(face["name"]))
+			if not bruise.is_empty():
+				bruise["pin"] = view.pin(face["at"])
+				told.append("%d J reaches him." % roundi(face["behind_j"]))
+		last = " ".join(told) if not told.is_empty() else "It only broke the skin."
 		var hard := clampf(SmallArms.energy(_arms[arm_index], shot["speed"]) / 2000.0, 0.2, 1.0)
 		view.struck(entry, dir.normalized() * 2.4 * hard, hard)
-		_mark(view.pin(entry), 0.014)
-		if casualty.wounds.size() > before and casualty.wounds[-1]["exit"]:
-			_mark(view.pin(exit), 0.024)
+		if added > 0 and shot["stopped_by"] == "":
+			_mark(view.pin(entry), 0.014)
+			if casualty.wounds[-1]["exit"]:
+				_mark(view.pin(exit), 0.024)
 	_happened()
 	_write()
+
+## Puts a kit of armour on him, new.
+func dress(id: String) -> void:
+	kit = id
+	worn = MedArmor.wear(id)
+	for s in _shells:
+		(s[0] as Node).queue_free()
+	_shells.clear()
+	var paint := StandardMaterial3D.new()
+	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+	paint.roughness = 0.8
+	for item in worn:
+		if item["shape"] == "helmet":
+			continue # the soldier model already wears one
+		var own := paint.duplicate()
+		own.albedo_color = Color(0.20, 0.21, 0.22) if item["hard"] else Color(0.20, 0.23, 0.13)
+		for s in MedArmor.shells(item["shape"]):
+			var mesh := MeshInstance3D.new()
+			mesh.mesh = s["mesh"]
+			mesh.material_override = own
+			add_child(mesh)
+			_shells.append([mesh, s["frame"]])
+	_place_inside()
+
+## The armour and, in the inside view, the organs go where his bones are, every frame.
+func _place_inside() -> void:
+	if view == null or (_shells.is_empty() and not inside_view):
+		return
+	var frames := view.anatomy_frames()
+	for s in _shells:
+		(s[0] as MeshInstance3D).global_transform = frames[s[1]]
+		(s[0] as MeshInstance3D).transparency = 0.8 if inside_view else 0.0
+	if inside_view:
+		for c in _organs.get_children():
+			(c as MeshInstance3D).global_transform = frames[c.get_meta("frame")]
+
+## A blow where the pointer is, through whatever he wears there.
+func strike(from: Vector3, dir: Vector3) -> void:
+	var joints := view.hit_joints()
+	var found := HitBody.strike(joints, from, from + dir * 50.0)
+	if found.is_empty():
+		return
+	var where := from + dir * (float(found[0]) * 50.0)
+	var energy: float = BLOWS[blow_index][1]
+	var plate := MedArmor.first(worn, view.anatomy_frames(), where - dir * 0.2, dir, 0.25)
+	if not plate.is_empty():
+		energy *= 0.35 if plate["item"]["hard"] else 0.7 # assumption: armour spreads a blow
+	var w := casualty.add_blunt(MedPath._part_at(joints, where), energy, "a blow")
+	if not w.is_empty():
+		w["pin"] = view.pin(where)
+		last = casualty.describe(BodyModel.WORDS)[casualty.wounds.find(w)]
+	view.struck(where, dir * 2.0, clampf(energy / 500.0, 0.1, 1.0))
+	_happened()
 
 ## The wound whose place on him is nearest the pointer, within a hand's breadth on the screen.
 func wound_at(screen: Vector2) -> Dictionary:
@@ -284,6 +353,7 @@ func use(screen: Vector2) -> void:
 		return
 	match hand:
 		"morphine", "plasma": give(hand, {})
+		"strike": strike(from, dir)
 		"check":
 			last = vitals.words(casualty) if w.is_empty() else casualty.describe(BodyModel.WORDS)[casualty.wounds.find(w)]
 		"surgery":
@@ -315,6 +385,7 @@ func give(what: String, on: Dictionary) -> void:
 
 func clear() -> void:
 	casualty.clear()
+	dress(kit)
 	vitals.reset()
 	view.renew()
 	field.wound = {}
@@ -334,7 +405,6 @@ func set_inside(on: bool) -> void:
 func _unshaded(colour: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = colour
-	m.no_depth_test = inside_view
 	m.roughness = 0.6
 	return m
 
@@ -355,30 +425,39 @@ func _place_marks() -> void:
 		c.position = view.pinned(c.get_meta("pin"))
 		(c as MeshInstance3D).material_override.no_depth_test = inside_view
 
-func _capsule(a: Vector3, b: Vector3, radius: float, colour: Color) -> MeshInstance3D:
-	var out := MeshInstance3D.new()
-	var shape := CapsuleMesh.new()
-	shape.radius = radius
-	shape.height = a.distance_to(b) + radius * 2.0
-	out.mesh = shape
-	out.material_override = _unshaded(colour)
-	var up := (b - a).normalized() if a.distance_to(b) > 0.002 else Vector3.UP
-	var side := up.cross(Vector3.RIGHT if absf(up.y) > 0.9 else Vector3.UP).normalized()
-	out.transform = Transform3D(Basis(side, up, side.cross(up)), (a + b) * 0.5)
-	return out
-
+## Shows or hides what is inside him, the struck parts lit.
 func _refresh() -> void:
 	for mesh in view.skin_meshes():
-		(mesh as MeshInstance3D).transparency = 0.75 if inside_view else 0.0
-	for c in _organs.get_children():
-		c.queue_free()
+		(mesh as MeshInstance3D).transparency = 0.82 if inside_view else 0.0
+	_organs.visible = inside_view
+	if inside_view and _organs.get_child_count() == 0:
+		for o in MedAnatomy.all():
+			var mesh := MeshInstance3D.new()
+			mesh.mesh = o["mesh"]
+			mesh.set_meta("frame", o["frame"])
+			mesh.set_meta("of", o)
+			_organs.add_child(mesh)
+		_struck_shown = -1
 	if inside_view:
-		var struck := casualty.struck()
-		var joints := view.hit_joints()
-		for o in BodyModel.inside(joints, (joints[HitBody.R_ARM] - joints[HitBody.L_ARM]).normalized()):
-			var hit: bool = struck.has("%s:%s" % [o[0], o[1]])
-			_organs.add_child(_capsule(o[2], o[3], float(o[4]), STRUCK if hit else COLOURS[o[0]]))
+		_colour_inside()
 	view.show_weapon(not inside_view)
+	_place_inside()
+
+func _colour_inside() -> void:
+	var struck := {}
+	for w in casualty.wounds:
+		for name in w.get("struck", []):
+			struck[name] = true
+	for mesh in _organs.get_children():
+		var o: Dictionary = mesh.get_meta("of")
+		var hit: bool = struck.has(o["name"])
+		var paint := _unshaded(STRUCK if hit else COLOURS.get(o["kind"], Color.WHITE))
+		paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+		if o["name"] == "skull": # seen into
+			paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			paint.albedo_color.a = 0.22
+		(mesh as MeshInstance3D).material_override = paint
+	_struck_shown = struck.size()
 
 func _write() -> void:
 	var lines: PackedStringArray = [last, vitals.words(casualty),
@@ -386,6 +465,13 @@ func _write() -> void:
 	if not _surgery.visible:
 		lines.append("")
 		lines.append_array(casualty.describe(BodyModel.WORDS))
+		if inside_view:
+			for w in casualty.wounds:
+				if w.has("layers"):
+					var run: PackedStringArray = []
+					for l in w["layers"]:
+						run.append("%s %d J" % [l["name"], roundi(l["j"])])
+					lines.append("  " + " > ".join(run))
 		lines.append_array(["", "Right drag: walk round him.  Wheel: nearer, further."])
 	_text.text = "\n".join(lines)
 

@@ -1,0 +1,45 @@
+{
+  "sources": {
+    "scale": "A piece's limit is the energy over a bullet's cross-section it just stops, in J/mm2. The anchors are body armour test threats in NIJ Standard 0101.06: type IIIA stops a 15.6 g .44 Magnum at 436 m/s (16 J/mm2); type III a 9.6 g 7.62x51 M80 at 847 m/s (72 J/mm2); type IV a 10.8 g .30-06 M2 AP at 878 m/s (87 J/mm2 before the hard core). Only the 436 m/s figure was checked against a web source (a secondary one); the others are recalled from the standard.",
+    "era_pieces": "assumption: the limits of the wartime and Cold War pieces are estimates from what they are commonly said to stop (M1 helmet: slow pistol rounds; SN-42: submachine gun fire at a distance; M69: fragments; PASGT: fragments and some pistol rounds; 6B3: pistols and fragments, rifle rounds only when slowed). No source page is recorded.",
+    "behind_wear_cover": "assumption: the share of a stopped bullet's energy that reaches the body, how fast a piece wears and what it covers are all estimates, tuned by play."
+  },
+  "pieces": {
+    "m1_helmet": {"name": "M1 steel helmet", "shape": "helmet", "limit_j_mm2": 6.5, "hard": true, "behind": 0.12, "wear": 0.05},
+    "pasgt_helmet": {"name": "PASGT aramid helmet", "shape": "helmet", "limit_j_mm2": 11.0, "hard": false, "behind": 0.12, "wear": 0.12},
+    "modern_helmet": {"name": "Modern combat helmet", "shape": "helmet", "limit_j_mm2": 17.0, "hard": false, "behind": 0.10, "wear": 0.12},
+    "sn42": {"name": "SN-42 steel breastplate", "shape": "breastplate", "limit_j_mm2": 13.0, "hard": true, "behind": 0.14, "wear": 0.04},
+    "m69": {"name": "M69 nylon flak vest", "shape": "vest", "limit_j_mm2": 3.5, "hard": false, "behind": 0.40, "wear": 0.10},
+    "pasgt_vest": {"name": "PASGT aramid vest", "shape": "vest", "limit_j_mm2": 9.0, "hard": false, "behind": 0.35, "wear": 0.12},
+    "6b3": {"name": "6B3 titanium and aramid vest", "shape": "vest", "limit_j_mm2": 35.0, "hard": true, "behind": 0.14, "wear": 0.10},
+    "soft_3a": {"name": "IIIA soft vest", "shape": "vest", "limit_j_mm2": 17.0, "hard": false, "behind": 0.32, "wear": 0.12},
+    "steel_front": {"name": "Steel front plate", "shape": "plate_front", "limit_j_mm2": 76.0, "hard": true, "behind": 0.09, "wear": 0.04},
+    "steel_back": {"name": "Steel back plate", "shape": "plate_back", "limit_j_mm2": 76.0, "hard": true, "behind": 0.09, "wear": 0.04},
+    "pe_front": {"name": "Polyethylene front plate (III)", "shape": "plate_front", "limit_j_mm2": 76.0, "hard": false, "behind": 0.10, "wear": 0.12},
+    "pe_back": {"name": "Polyethylene back plate (III)", "shape": "plate_back", "limit_j_mm2": 76.0, "hard": false, "behind": 0.10, "wear": 0.12},
+    "ceramic_front": {"name": "Ceramic front plate (IV)", "shape": "plate_front", "limit_j_mm2": 135.0, "hard": true, "behind": 0.07, "wear": 0.28},
+    "ceramic_back": {"name": "Ceramic back plate (IV)", "shape": "plate_back", "limit_j_mm2": 135.0, "hard": true, "behind": 0.07, "wear": 0.28}
+  },
+  "kits": {
+    "none": {"name": "No armour", "pieces": []},
+    "ww2": {"name": "1944: steel helmet", "pieces": ["m1_helmet"]},
+    "ww2_plate": {"name": "1943: SN-42 breastplate", "pieces": ["m1_helmet", "sn42"]},
+    "vietnam": {"name": "1968: flak vest", "pieces": ["m1_helmet", "m69"]},
+    "cold_war": {"name": "1985: PASGT", "pieces": ["pasgt_helmet", "pasgt_vest"]},
+    "afghan_soviet": {"name": "1986: 6B3 vest", "pieces": ["m1_helmet", "6b3"]},
+    "modern_soft": {"name": "Modern: soft vest", "pieces": ["modern_helmet", "soft_3a"]},
+    "modern_pe": {"name": "Modern: PE plates", "pieces": ["modern_helmet", "pe_front", "pe_back", "soft_3a"]},
+    "modern_steel": {"name": "Modern: steel plates", "pieces": ["modern_helmet", "steel_front", "steel_back"]},
+    "modern_ceramic": {"name": "2007: ceramic plates", "pieces": ["modern_helmet", "ceramic_front", "ceramic_back", "soft_3a"]}
+  },
+  "shapes": {
+    "helmet": [{"frame": "head", "turn": [-180, 180], "y": [0.005, 0.158], "radius": [0.148, 0.170], "dome": true}],
+    "vest": [
+      {"frame": "chest", "turn": [-180, 180], "y": [-0.10, 0.09], "radius": [0.176, 0.150]},
+      {"frame": "abdomen", "turn": [-180, 180], "y": [0.02, 0.17], "radius": [0.168, 0.142]}
+    ],
+    "plate_front": [{"frame": "chest", "turn": [-52, 52], "y": [-0.15, 0.08], "radius": [0.184, 0.160]}],
+    "plate_back": [{"frame": "chest", "turn": [128, 232], "y": [-0.15, 0.08], "radius": [0.184, 0.160]}],
+    "breastplate": [{"frame": "chest", "turn": [-58, 58], "y": [-0.26, 0.07], "radius": [0.182, 0.158]}]
+  }
+}

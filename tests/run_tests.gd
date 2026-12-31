@@ -175,5 +175,168 @@ func _init() -> void:
 	_check(MedCasualty.repaired(shin.wounds[0]), "the bullet is out and the shin is set")
 	field.free()
 
+	_anatomy()
+	_armour()
+	_blunt()
+	_finish.call_deferred()
+
+## Poses of the body to test the organs in: standing, and lying twisted and bent on his side.
+func _poses() -> Array:
+	var man := Rifleman.new()
+	var standing := HitBody.joints(man, 0.0, 0.0, 0.0)
+	var tumble := Transform3D(Basis(Vector3(0.3, 0.5, 0.8).normalized(), 1.7), Vector3(3.0, 0.4, -2.0))
+	var fallen := PackedVector3Array()
+	for p in HitBody.joints(man, 1.0, 0.0, 0.0):
+		fallen.append(tumble * p)
+	return [standing, HitBody.joints(man, 0.0, 1.0, 0.0), fallen]
+
+func _right(at: PackedVector3Array) -> Vector3:
+	return (at[HitBody.R_ARM] - at[HitBody.L_ARM]).normalized()
+
+func _anatomy() -> void:
+	var tris := 0
+	for s in MedAnatomy.all():
+		tris += (s["faces"] as PackedVector3Array).size() / 3
+	print("     %d structures, %d triangles" % [MedAnatomy.all().size(), tris])
+	var n := 0
+	for at in _poses():
+		var frames := MedAnatomy.frames(at, _right(at))
+		var missed: Array = []
+		var false_hit: Array = []
+		for s in MedAnatomy.all():
+			var place: Transform3D = frames[s["frame"]]
+			# Aim at the middle of one of its own triangles, along that triangle's normal, and beside it
+			var f: PackedVector3Array = s["faces"]
+			var i := (f.size() / 6) * 3
+			var mid := place * ((f[i] + f[i + 1] + f[i + 2]) / 3.0)
+			var normal := (place.basis * (f[i + 1] - f[i]).cross(f[i + 2] - f[i])).normalized()
+			if MedAnatomy.crossings(s, place, mid + normal * 0.3, -normal, 0.6).is_empty():
+				missed.append(s["name"])
+			var away := normal.cross(Vector3.UP if absf(normal.y) < 0.9 else Vector3.RIGHT).normalized()
+			var clear: float = (s["box"] as AABB).size.length() + 0.02
+			if not MedAnatomy.crossings(s, place, mid + away * clear + normal * 0.3, -normal, 0.6).is_empty():
+				false_hit.append(s["name"])
+		_check(missed.is_empty(), "pose %d: a ray at each structure hits it %s" % [n, missed])
+		_check(false_hit.is_empty(), "pose %d: a ray past each structure misses it %s" % [n, false_hit])
+		n += 1
+	# A bullet through the heart, from the front, standing and fallen
+	for at in _poses():
+		var frames := MedAnatomy.frames(at, _right(at))
+		var chest: Transform3D = frames["chest"]
+		var from := chest * Vector3(-0.012, -0.03, -1.0)
+		var way := chest.basis * Vector3(0, 0, 1)
+		var shot := BenchShot.fire(Rifleman.new(), from, way, "rifle_west", 50.0, at, frames)
+		var organs: Array = []
+		var names: Array = []
+		for w in shot.get("path", []):
+			organs.append_array(w["organs"])
+			for l in w["layers"]:
+				names.append(l["name"])
+		_check("heart" in organs, "a shot at the heart reaches the heart")
+		_check(names.size() > 2 and names[0] == "skin" and "heart" in names, "through skin first, then on to the heart")
+
+## A shot square to the chest at his front, with this kit on.
+func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
+	var at: PackedVector3Array = _poses()[0]
+	var frames := MedAnatomy.frames(at, _right(at))
+	var chest: Transform3D = frames["chest"]
+	var on: Array = worn if not worn.is_empty() else MedArmor.wear(kit)
+	return BenchShot.fire(Rifleman.new(), chest * Vector3(0.02, -0.03, -1.0), chest.basis * Vector3(0, 0, 1), arm_id, range_m, at, frames, on)
+
+func _armour() -> void:
+	for id in MedArmor.book()["kits"]:
+		MedArmor.wear(id)
+	_check(_chest_shot("rifle_west", 50.0, "none")["armor"].is_empty(), "with no armour nothing is met")
+	_check(_chest_shot("rifle_west", 50.0, "modern_ceramic")["stopped_by"] == "Ceramic front plate (IV)", "a ceramic plate stops 5.56")
+	_check(_chest_shot("rifle_west", 50.0, "vietnam")["stopped_by"] == "", "a flak vest does not stop a rifle")
+	var pistol := ""
+	for id in SmallArms.book()["arms"]:
+		if SmallArms.arm(id)["cartridge"] == "9x19":
+			pistol = id
+	_check(not pistol.is_empty() and _chest_shot(pistol, 10.0, "modern_soft")["stopped_by"] == "IIIA soft vest", "a soft vest stops 9 mm")
+	var through := _chest_shot("rifle_west", 50.0, "cold_war")
+	_check(through["stopped_by"] == "" and not (through["path"] as Array).is_empty(), "a rifle bullet goes through an aramid vest and wounds")
+	var plates := MedArmor.wear("modern_ceramic")
+	var first: float = plates[1]["left"]
+	_chest_shot("rifle_west", 50.0, "modern_ceramic", plates)
+	_check(plates[1]["left"] < first, "a hit plate is weaker")
+	var stopped := _chest_shot("rifle_west", 50.0, "modern_ceramic")
+	_check(stopped["armor"][0]["behind_j"] > 60.0, "force still reaches him behind the plate")
+
+func _blunt() -> void:
+	var c := MedCasualty.new(2)
+	c.add_blunt("upper_torso", 150.0)
+	_check(c.wounds[0]["bone"] and "lung bruised" in c.wounds[0]["injuries"] and c.bleeding() == 0.0, "a heavy blow to the chest cracks ribs and bruises a lung, with no blood outside")
+	_run(c, 30.0)
+	_check(c.breath < 1.0 and not c.dead, "a bruised lung takes some breath")
+	_check(c.treat("bandage") != "", "a bandage does nothing for a bruise")
+	var knocked := MedCasualty.new(2)
+	knocked.add_blunt("head", 60.0)
+	_check(knocked.condition() == MedCasualty.DOWN, "a blow to the head knocks him out")
+	_run(knocked, 30.0)
+	_check(knocked.condition() == MedCasualty.HURT, "and he comes round")
+	var thigh := MedCasualty.new(2)
+	thigh.add_blunt("thigh_l", 300.0)
+	_run(thigh, 200.0)
+	_check(not thigh.dead and thigh.blood < 0.82 and thigh.bleeding() == 0.0, "a broken thigh bleeds inside until the limb is full")
+	_check(MedCasualty.repair_steps(thigh.wounds[0]) == ["set_bone", "cast"], "and needs setting and a cast")
+
+## The posed body: after the view is in the tree.
+func _finish() -> void:
+	await process_frame
+	var view_script: GDScript = load("res://bench/casualty_view.gd")
+	var worst := {"knee": 0.0, "spread": 0.0, "flex_hi": 0.0, "flex_lo": 0.0, "elbow": 0.0, "trunk": 0.0, "under": 0.0}
+	var seen: Dictionary = {}
+	for case in [["thigh_l", true, 1], ["shin_r", true, 2], ["forearm_r", true, 3], ["lower_torso", false, 4], ["upper_torso", false, 5], ["head", false, 6], ["thigh_r", true, 7]]:
+		var man := Rifleman.new()
+		var casualty := MedCasualty.new(case[2])
+		var vitals := MedVitals.new()
+		var view: CasualtyView = view_script.new()
+		view.seed_value = case[2]
+		root.add_child(view)
+		view.setup_man(man, casualty, vitals)
+		view.live(0.001)
+		casualty.add_path([{"part": case[0], "deposit_j": 300.0, "depth": 0.1, "bone": case[1], "cut": false, "organs": [], "exit": true}])
+		casualty.dead = false
+		view._fall()
+		var clock := 0.0
+		while clock < 60.0:
+			casualty.shock = minf(casualty.shock, 0.6)
+			casualty.blood = maxf(casualty.blood, 0.8)
+			casualty.pain = maxf(casualty.pain, 0.7)
+			vitals.step(casualty, 1.0 / 30.0)
+			view.live(1.0 / 30.0)
+			clock += 1.0 / 30.0
+			if clock < 0.5:
+				continue
+			if view.motion != null:
+				seen[view.motion.doing] = true
+			var at := view._at
+			var hips: Basis = view._turned[SoldierView.HIPS]
+			for thigh in [SoldierView.L_THIGH, SoldierView.R_THIGH]:
+				var side := -1.0 if thigh == SoldierView.L_THIGH else 1.0
+				var down := hips.transposed() * (at[thigh + 1] - at[thigh]).normalized()
+				worst["knee"] = maxf(worst["knee"], rad_to_deg((at[thigh + 1] - at[thigh]).angle_to(at[thigh + 2] - at[thigh + 1])))
+				worst["spread"] = maxf(worst["spread"], rad_to_deg(asin(clampf(down.x * side, -1.0, 1.0))))
+				var flex := rad_to_deg(atan2(-down.z, -down.y))
+				if flex > -90.0:
+					worst["flex_hi"] = maxf(worst["flex_hi"], flex)
+					worst["flex_lo"] = minf(worst["flex_lo"], flex)
+			for arm in [SoldierView.L_ARM, SoldierView.R_ARM]:
+				worst["elbow"] = maxf(worst["elbow"], rad_to_deg((at[arm + 1] - at[arm]).angle_to(at[arm + 2] - at[arm + 1])))
+			worst["trunk"] = maxf(worst["trunk"], rad_to_deg((hips * Vector3.UP).angle_to(view._turned[SoldierView.CHEST] * Vector3.UP)))
+			if view.motion != null:
+				for b in [SoldierView.HIPS, SoldierView.HEAD, SoldierView.L_FOOT, SoldierView.R_FOOT, SoldierView.L_SHIN, SoldierView.R_SHIN, SoldierView.L_HAND, SoldierView.R_HAND]:
+					worst["under"] = maxf(worst["under"], -at[b].y)
+		view.queue_free()
+	print("     worst angles %s" % worst)
+	print("     behaviours seen %s" % [seen.keys()])
+	_check(worst["knee"] <= 146.0, "no knee bends past 145 degrees")
+	_check(worst["spread"] <= 41.0, "no leg spreads past 40 degrees")
+	_check(worst["flex_hi"] <= 121.0 and worst["flex_lo"] >= -27.0, "no hip goes past its range")
+	_check(worst["elbow"] <= 146.0, "no elbow bends past 145 degrees")
+	_check(worst["trunk"] <= 62.0, "the trunk does not fold past its range")
+	_check(worst["under"] < 0.03, "nothing goes into the ground")
+	_check(seen.size() >= 7, "he does many different things")
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)

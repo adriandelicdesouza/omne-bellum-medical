@@ -30,6 +30,10 @@ const REPAIRS: Dictionary = {
 	"bone": ["set_bone", "cast"],
 	"flesh": ["clean", "stitch"],
 }
+## Organs inside the trunk that bleed where no dressing reaches.
+const SOFT_ORGANS: Array[String] = ["liver", "gut", "spleen", "kidney", "stomach", "bladder"]
+## assumption: how much faster than plain flesh each bleeds.
+const ORGAN_BLEEDS: Dictionary = {"liver": 1.8, "spleen": 1.7, "kidney": 1.5, "lung": 1.4, "stomach": 1.1, "bladder": 1.0}
 const STEP_SEC: Dictionary = {"clamp": 8.0, "suture": 40.0, "release": 5.0, "cut_open": 20.0, "draw_out": 25.0,
 	"stitch": 20.0, "pack_organ": 30.0, "drain": 30.0, "set_bone": 25.0, "cast": 40.0, "clean": 10.0}
 const WRONG_BLOOD: float = 0.02 ## What the wrong instrument costs him, in blood and in shock.
@@ -47,6 +51,8 @@ var numbed: bool = false ## Anaesthetic for surgery.
 var breath: float = 1.0
 var morphine: float = 0.0 ## How much of a dose still works, 1 just after one.
 var time: float = 0.0
+var out_until: float = 0.0 ## Knocked senseless by a blow until this time.
+var bruised_lung: float = 0.0 ## 0 to 1; takes his breath and heals slowly.
 var events: Array = [] ## What happened since the host last looked: ["hit", part], ["hurt", how_much], ["done", what].
 
 var _doses: Array[float] = []
@@ -71,9 +77,12 @@ static func kind(w: Dictionary) -> Kind:
 		if zone(w["part"]) in ["arm", "leg"]:
 			return Kind.LIMB_ARTERY
 		return Kind.JUNCTION_ARTERY if w["part"] in ["neck", "groin"] else Kind.TRUNK_ARTERY
-	if "liver" in w["organs"] or "gut" in w["organs"]:
+	if _soft(w):
 		return Kind.INTERNAL
 	return Kind.FLESH
+
+static func _soft(w: Dictionary) -> bool:
+	return (w["organs"] as Array).any(func(o: String) -> bool: return o in SOFT_ORGANS)
 
 ## Takes one bullet's path, as BodyModel.through returns it in "wounds": one entry for each part crossed.
 func add_path(path: Array) -> void:
@@ -90,10 +99,14 @@ func add_path(path: Array) -> void:
 			bleed += 0.012
 		if "heart" in organs:
 			bleed += 0.02
-		if "liver" in organs:
-			bleed *= 1.8
-		if "lung" in organs:
-			bleed *= 1.4
+		if w.get("vein", false):
+			bleed += 0.006
+		var worst := 1.0
+		for o in organs:
+			worst = maxf(worst, float(ORGAN_BLEEDS.get(o, 1.0)))
+		bleed *= worst
+		if w.get("type", "") == "graze":
+			bleed *= 0.3
 		w.merge({"bleed": bleed, "dressed": false, "tied": false, "packed": false, "clamped": false, "sealed": false, "done": []})
 		wounds.append(w)
 		events.append(["hit", w["part"], hard])
@@ -105,6 +118,61 @@ func add_path(path: Array) -> void:
 		if ("brain" in organs and float(w["deposit_j"]) > 40.0) or ("spine" in organs and w["part"] == "neck") \
 				or ("heart" in organs and luck < 0.85) or (area == "head" and luck < 0.35 * hard) or (area == "torso" and luck < 0.08 * hard):
 			_die()
+
+## A blow that does not break the skin: a fall, a club, blast debris, or a bullet that armour held.
+## `energy_j` is what reaches the body. assumption: every threshold here, tuned by play.
+func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictionary:
+	if dead or energy_j < 8.0:
+		return {}
+	var area := zone(part)
+	var w := {"part": part, "blunt": true, "from": from, "deposit_j": energy_j, "depth": 0.0, "bone": false, "cut": false, "organs": [], "exit": true,
+		"injuries": ["bruised"], "bleed": 0.0, "dressed": false, "tied": false, "packed": false, "clamped": false, "sealed": false, "done": []}
+	var injuries: Array = w["injuries"]
+	shock += minf(1.2, energy_j / 500.0) * (1.4 if area == "head" else 1.0)
+	pain = minf(1.0, pain + energy_j / 300.0)
+	match area:
+		"head":
+			if energy_j >= 25.0:
+				injuries.append("concussed")
+				out_until = maxf(out_until, time + minf(90.0, energy_j * 0.3))
+			if energy_j >= 90.0:
+				injuries.append("skull cracked")
+				w["bone"] = true
+			if energy_j >= 180.0:
+				injuries.append("bleeding inside the skull")
+				w["bleed"] = 0.0015
+				w["organs"].append("brain")
+				out_until = time + 3600.0
+		"torso":
+			if energy_j >= 60.0:
+				injuries.append("ribs cracked" if part == "upper_torso" else "muscle torn")
+				w["bone"] = part == "upper_torso"
+			if energy_j >= 110.0 and part == "upper_torso":
+				injuries.append("lung bruised")
+				bruised_lung = minf(1.0, bruised_lung + (energy_j - 80.0) / 400.0)
+			if energy_j >= 180.0 and part != "upper_torso":
+				var organ: String = ["liver", "spleen", "kidney"][_rng.randi() % 3]
+				injuries.append("%s torn inside" % organ)
+				w["organs"].append(organ)
+				w["bleed"] = 0.002 + (energy_j - 180.0) / 60000.0
+			if energy_j >= 450.0 and part == "upper_torso":
+				injuries.append("heart bruised")
+				shock += 0.4
+				if _rng.randf() < (energy_j - 450.0) / 1500.0:
+					wounds.append(w)
+					_die()
+					return w
+		_:
+			if energy_j >= 110.0:
+				injuries.append("bone broken")
+				w["bone"] = true
+				# A closed fracture bleeds into the limb until it is full: a thigh can take a fifth of
+				# his blood (ATLS teaching puts a broken femur at 1 to 1.5 litres of about 5)
+				w["bleed"] = 0.0012 if part.begins_with("thigh") else 0.0004
+				w["pool"] = 0.22 if part.begins_with("thigh") else 0.08
+	wounds.append(w)
+	events.append(["hit", part, clampf(energy_j / 300.0, 0.1, 1.0)])
+	return w
 
 ## What a wound loses now, after what has been done for it.
 func flow(w: Dictionary) -> float:
@@ -137,7 +205,7 @@ func bleeding() -> float:
 func condition() -> int:
 	if dead:
 		return DEAD
-	if blood < FAINT_BLOOD or shock > 1.0 or breath < BREATH_DOWN:
+	if blood < FAINT_BLOOD or shock > 1.0 or breath < BREATH_DOWN or time < out_until:
 		return DOWN
 	return FIT if wounds.is_empty() else HURT
 
@@ -146,6 +214,11 @@ func step(dt: float) -> void:
 		return
 	var lost := bleeding()
 	blood -= lost * dt
+	for w in wounds:
+		if w.has("pool") and w["bleed"] > 0.0:
+			w["pool"] = float(w["pool"]) - flow(w) * dt
+			if w["pool"] <= 0.0:
+				w["bleed"] = 0.0
 	if lost <= 0.0:
 		blood = minf(1.0, blood + dt * 0.0006)
 	shock = maxf(0.0, shock - dt * 0.035)
@@ -157,6 +230,8 @@ func step(dt: float) -> void:
 		breath = maxf(0.0, breath - BREATH_LOSS * holes * dt)
 	else:
 		breath = minf(1.0, breath + BREATH_BACK * dt)
+	bruised_lung = maxf(0.0, bruised_lung - dt / 900.0)
+	breath = minf(breath, 1.0 - bruised_lung * 0.55)
 	if blood < DEAD_BLOOD or breath <= 0.0:
 		_die()
 		return
@@ -167,7 +242,7 @@ func step(dt: float) -> void:
 
 ## Holes in his lungs that let air in: neither sealed nor repaired.
 func open_holes() -> int:
-	return wounds.filter(func(w: Dictionary) -> bool: return "lung" in w["organs"] and not w["sealed"] and not repaired(w)).size()
+	return wounds.filter(func(w: Dictionary) -> bool: return ("lung" in w["organs"] or "airway" in w["organs"]) and not w["sealed"] and not repaired(w)).size()
 
 func _finish() -> void:
 	var w: Dictionary = action["wound"]
@@ -208,15 +283,15 @@ static func repair_steps(w: Dictionary) -> Array:
 	var names: Array = []
 	if w["cut"]:
 		names.append("artery")
-	if "liver" in w["organs"] or "gut" in w["organs"]:
+	if _soft(w):
 		names.append("liver_gut")
 	if "lung" in w["organs"]:
 		names.append("lung")
 	if not w["exit"]:
 		names.append("bullet")
-	if w["bone"]:
+	if w["bone"] and not (w.get("blunt", false) and w["part"] == "upper_torso"): # ribs are left to knit
 		names.append("bone")
-	if names.is_empty():
+	if names.is_empty() and not w.get("blunt", false):
 		names.append("flesh")
 	var steps: Array = []
 	for n in names:
@@ -285,7 +360,7 @@ func _ready_for(what: String, w: Dictionary) -> String:
 
 ## Whether `what` would do anything for this wound.
 func helps(what: String, w: Dictionary) -> bool:
-	if repaired(w):
+	if repaired(w) or w.get("blunt", false):
 		return false
 	var k := kind(w)
 	match what:
@@ -332,6 +407,8 @@ func clear() -> void:
 	breath = 1.0
 	morphine = 0.0
 	time = 0.0
+	out_until = 0.0
+	bruised_lung = 0.0
 	_doses.clear()
 	events.clear()
 	blood = 1.0
@@ -356,6 +433,17 @@ func describe(names: Dictionary) -> PackedStringArray:
 	var lines: PackedStringArray = []
 	for w in wounds:
 		var found: PackedStringArray = []
+		if w.get("blunt", false):
+			var part_name: String = names.get(w["part"], w["part"])
+			found.append_array(PackedStringArray(w["injuries"]))
+			if repaired(w) and not repair_steps(w).is_empty():
+				found.append("repaired")
+			lines.append("%s: %s (blunt, %d J, %s)" % [part_name.capitalize(), ", ".join(found), roundi(w["deposit_j"]), w["from"]])
+			continue
+		if w.get("type", "") == "graze":
+			found.append("torn furrow")
+		if w.get("vein", false):
+			found.append("vein cut")
 		if w["bone"]:
 			found.append("bone broken")
 		if w["cut"]:
