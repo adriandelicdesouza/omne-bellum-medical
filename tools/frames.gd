@@ -1,7 +1,8 @@
 extends SceneTree
 ## Frame sheets of the casualty over time, to judge how he moves. Needs a window (not --headless):
 ##   godot --path . -s tools/frames.gd -- <out_dir> <case> [seed]
-## Cases: thigh, gut, arm, shin, head, dying. Writes <case>.png: a row a second, three views in each.
+## Cases: thigh, gut, arm, shin, head, dying, face (on his face), rise (getting up). Writes <case>.png:
+## twelve rows, three views in each.
 
 const CASES: Dictionary = {
 	"thigh": {"part": "thigh_l", "organs": [], "bone": true, "cut": false},
@@ -9,7 +10,9 @@ const CASES: Dictionary = {
 	"arm": {"part": "forearm_r", "organs": [], "bone": true, "cut": false},
 	"shin": {"part": "shin_r", "organs": [], "bone": true, "cut": false},
 	"head": {"part": "head", "organs": [], "bone": false, "cut": false},
-	"dying": {"part": "thigh_r", "organs": [], "bone": false, "cut": true},
+	"dying": {"part": "thigh_r", "organs": [], "bone": false, "cut": true, "every": 14.0},
+	"face": {"part": "lower_torso", "organs": ["gut"], "bone": false, "cut": false, "every": 2.0, "lie": "front"},
+	"rise": {"part": "forearm_r", "organs": [], "bone": false, "cut": false, "every": 0.8, "from": 6.5, "calm": true},
 }
 const VIEWS: Array = [[0.0, 0.35], [1.55, 0.12], [0.3, 1.45]] ## [turn, tilt]: front, side, above
 const CELL := Vector2i(400, 300)
@@ -41,20 +44,25 @@ func _initialize() -> void:
 	casualty.wounds[0]["pin"] = view.pin(spot + front * 0.07) # on his skin, not at the bone
 	bench.gore.burst(spot + front * 0.07, spot - front * 0.07, -front, true, 1.0)
 	view._fall() # takes his legs from under him
-	casualty.pain = 0.9
-	var every := 1.0
+	casualty.pain = 0.9 if not spec.get("calm", false) else 0.2
+	var every: float = spec.get("every", 1.0)
+	var from: float = spec.get("from", 0.0)
 	var rows := 12
 	var sheet := Image.create(CELL.x * 3, CELL.y * rows, false, Image.FORMAT_RGB8)
 	var clock := 0.0
 	for row in range(rows):
-		while clock < (row + 1) * every:
+		while clock < from + (row + 1) * every:
 			var dt := 1.0 / 60.0
 			casualty.shock = minf(casualty.shock, 0.6) # he stays awake
-			casualty.pain = maxf(casualty.pain, 0.8)
+			if not spec.get("calm", false):
+				casualty.pain = maxf(casualty.pain, 0.8)
+			if spec.has("lie") and view.motion != null and clock < 6.0:
+				view.motion.lie = spec["lie"]
 			if which != "dying":
 				casualty.blood = maxf(casualty.blood, 0.8)
 			bench.advance(dt)
 			view.live(dt)
+			bench._place_inside() # the helmet goes with his head
 			clock += dt
 		for v in range(3):
 			var middle := view.joint(SoldierView.CHEST).lerp(view.joint(SoldierView.HIPS), 0.6)
@@ -67,6 +75,7 @@ func _initialize() -> void:
 			shot.convert(Image.FORMAT_RGB8)
 			shot.resize(CELL.x, CELL.y)
 			sheet.blit_rect(shot, Rect2i(Vector2i.ZERO, CELL), Vector2i(v * CELL.x, row * CELL.y))
-		print("%2d s  %s  blood %.2f" % [row + 1, view.motion.doing if view.motion != null else "falling", casualty.blood])
+		var doing := "getting up" if not view.rising.is_empty() else ("on his feet" if view.limp == null else (view.motion.doing if view.motion != null else "falling"))
+		print("%5.1f s  %s  blood %.2f" % [clock, doing, casualty.blood])
 	sheet.save_png("%s/%s.png" % [dir, which])
 	quit()

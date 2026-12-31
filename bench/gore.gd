@@ -20,6 +20,7 @@ var vitals: MedVitals
 
 var _wounds: Dictionary = {} ## wound index -> {soak, pool, from (lost when this pool began), at, beat}
 var _marks: Array[Decal] = []
+var _exits: Array[Array] = [] ## [pin, soak decal, wound index] where bullets came out.
 var _kept: Array[Decal] = [] ## Pools he has moved on from.
 var _next_mark: int = 0
 var _drops: Array[Dictionary] = []
@@ -69,6 +70,10 @@ func clear() -> void:
 	for d in _kept:
 		d.queue_free()
 	_kept.clear()
+	for e in _exits:
+		if e[1] != null:
+			(e[1] as Node).queue_free()
+	_exits.clear()
 	_next_mark = 0
 	_drops.clear()
 	_next_drop = 0
@@ -100,6 +105,8 @@ func drops() -> int:
 ## A bullet has gone in at `entry` travelling `dir`, and out at `exit` if it came out.
 func burst(entry: Vector3, exit: Vector3, dir: Vector3, came_out: bool, hard: float) -> void:
 	var way := dir.normalized()
+	if came_out and not casualty.wounds.is_empty():
+		_exits.append([view.pin(exit), null, casualty.wounds.size() - 1])
 	for i in range(int(14 * hard) + 4):
 		_drop(entry, -way * _rng.randf_range(0.4, 1.8) + _scatter(0.7))
 	if came_out:
@@ -123,6 +130,7 @@ func _decal(kind: String, take: int, cull: int) -> Decal:
 	d.texture_albedo = p[0]
 	d.texture_orm = p[1]
 	d.cull_mask = cull
+	d.modulate = Color(1.5, 1.0, 1.0) if cull == 2 else Color.WHITE # to show on dark cloth
 	d.upper_fade = 0.5
 	d.lower_fade = 0.5
 	add_child(d)
@@ -178,7 +186,7 @@ func step(delta: float) -> void:
 		if seen["soak"] == null:
 			seen["soak"] = _decal("stain", i % 3, 2)
 		var soak: Decal = seen["soak"]
-		var wide := clampf(0.07 + sqrt(float(w.get("lost", 0.0))) * 0.75, 0.07, 0.36)
+		var wide := clampf(0.10 + sqrt(float(w.get("lost", 0.0))) * 0.95, 0.10, 0.42)
 		_lay(soak, at, out, Vector3.UP)
 		soak.size = Vector3(wide, 0.16, wide * 1.25)
 		# The pool under the wound; when he has moved on, what it left stays and another begins
@@ -219,6 +227,16 @@ func step(delta: float) -> void:
 		elif flow > 0.0002 and seen["beat"] >= clampf(0.0005 / flow, 0.25, 4.0):
 			seen["beat"] = 0.0
 			_drop(at + out * 0.015, out * 0.15 + _scatter(0.08))
+	# The cloth where it came out, soaked wider than where it went in
+	for e in _exits:
+		if int(e[2]) >= casualty.wounds.size():
+			continue
+		if e[1] == null:
+			e[1] = _decal("stain", 1, 2)
+		var back := view.pinned(e[0])
+		var wet := clampf(0.14 + sqrt(float(casualty.wounds[e[2]].get("lost", 0.0))) * 1.0, 0.14, 0.45)
+		_lay(e[1], back, _outward({"pin": e[0]}), Vector3.UP)
+		(e[1] as Decal).size = Vector3(wet, 0.16, wet * 1.25)
 	_fly(delta)
 
 func _fly(delta: float) -> void:
@@ -285,7 +303,7 @@ static func picture(kind: String, take: int) -> Array:
 			var thin := noise.get_noise_2d(x * 2.3 + 300.0, y * 2.3) * 0.5 + 0.5
 			var c := FRESH.lerp(FRESH * 0.45, clampf(t * 0.7 + thin * 0.3, 0.0, 1.0)).linear_to_srgb()
 			paint.set_pixel(x, y, Color(c.r, c.g, c.b, t * (0.96 if kind != "stain" else lerpf(0.55, 0.92, thin))))
-			gloss.set_pixel(x, y, Color(1.0, (0.16 if kind == "pool" else 0.34) if kind != "stain" else 0.72, 0.0, 1.0))
+			gloss.set_pixel(x, y, Color(1.0, (0.55 if kind == "pool" else 0.62) if kind != "stain" else 0.85, 0.0, 1.0))
 	paint.generate_mipmaps()
 	gloss.generate_mipmaps()
 	_pictures[key] = [ImageTexture.create_from_image(paint), ImageTexture.create_from_image(gloss)]

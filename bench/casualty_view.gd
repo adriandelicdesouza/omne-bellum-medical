@@ -275,7 +275,7 @@ func _react(awake: bool) -> void:
 		var side := -1.0 if upper == L_ARM else 1.0
 		var goal: Vector3 = arms[upper + 2][0] + _jerk * 0.3 + shake
 		if _unarmed: # nothing to hold: the arms hang, or one goes to the bad leg
-			goal = _at[HIPS] + Vector3(side * 0.24, -0.06, -0.02)
+			goal = _at[upper] + Vector3(side * 0.06, -0.60, -0.04)
 			if hurt_leg == side:
 				goal = _at[HIPS] + Vector3(side * 0.14, -0.20, -0.10)
 		if clutch:

@@ -21,6 +21,7 @@ func _initialize() -> void:
 	for row in range(2):
 		if row == 1:
 			bench.clear()
+			view.may_rise = false
 			view._fall()
 			bench.casualty.pain = 0.9
 			bench.casualty.add_path([{"part": "shin_l", "deposit_j": 300.0, "depth": 0.1, "bone": true, "cut": false, "organs": [], "exit": true}])
