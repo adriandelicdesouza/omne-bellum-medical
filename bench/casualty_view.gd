@@ -18,6 +18,7 @@ var _hand: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _hand_speed: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _dragged: float = 0.0
 var _dead_for: float = 0.0
+var _lift: float = 0.0 ## How far the ground is holding him up.
 
 var _ground := FightGround.new()
 var _jerk := Vector3.ZERO ## How far a blow has thrown his trunk, a spring that settles,
@@ -48,6 +49,7 @@ func renew() -> void:
 	limp = null
 	motion = null
 	_dragged = 0.0
+	_lift = 0.0
 	_dead_for = 0.0
 	_jerk = Vector3.ZERO
 	_jerk_speed = Vector3.ZERO
@@ -241,7 +243,12 @@ func _react(awake: bool) -> void:
 			var own_arm: bool = sore["part"].ends_with("_l" if upper == L_ARM else "_r") and MedCasualty.zone(sore["part"]) == "arm"
 			if not own_arm:
 				goal = at_wound + Vector3(side * 0.05, 0.0, -0.07)
-		_reach(upper, goal, _turned[CHEST] * Vector3(side * 0.7, -0.7, 0.2), arms[upper + 2][1])
+		var pole := _turned[CHEST] * Vector3(side * 0.7, -0.7, 0.2)
+		if clutch:
+			_clear_arm(upper, goal, pole)
+		else:
+			_reach(upper, goal, pole, arms[upper + 2][1])
+			_limit_shoulder(upper)
 	_show()
 	_gun.visible = _gun.visible and not clutch
 
@@ -351,6 +358,7 @@ func _compose(dt: float, sore: Dictionary) -> void:
 	for thigh in [L_THIGH, R_THIGH]:
 		var at := PainMotion.L_FLEX if thigh == L_THIGH else PainMotion.R_FLEX
 		_set_leg(thigh, m.shown(at), m.shown(at + 1), m.shown(at + 2), m.shown(at + 3), m.shown(at + 4))
+	for thigh in [L_THIGH, R_THIGH, L_THIGH]:
 		_leg_off_ground(thigh, floor_y)
 	for n in range(2):
 		var upper := L_ARM if n == 0 else R_ARM
@@ -362,14 +370,20 @@ func _compose(dt: float, sore: Dictionary) -> void:
 		_hand_speed[n] = _hand_speed[n].limit_length(2.6)
 		_hand[n] += _hand_speed[n] * dt
 		var out := _turned[CHEST] * Vector3(-0.8 if n == 0 else 0.8, -0.5, 0.25)
-		_arm_to(upper, _hand[n] + Vector3(m.tremor[2 + n], m.tremor[5 + n], m.tremor[9 + n]) * 0.004, out)
+		var shaking := Vector3(m.tremor[2 + n], m.tremor[5 + n], m.tremor[9 + n]) * 0.004
+		var reached := _clear_arm(upper, _hand[n] + shaking, out)
+		if reached.distance_to(_hand[n] + shaking) > 0.03: # blocked: it goes on from where it was stopped
+			_hand_speed[n] *= 0.6
+			_hand[n] = reached - shaking
 	# Whatever is still in the earth lifts him
+	var caps := capsules()
 	var sunk := 0.0
-	for b in [HIPS, HEAD, L_FOREARM, R_FOREARM, L_HAND, R_HAND, L_SHIN, R_SHIN, L_FOOT, R_FOOT]:
-		sunk = maxf(sunk, floor_y + 0.02 - _at[b].y)
-	if sunk > 0.0:
-		for i in range(_at.size()):
-			_at[i].y += sunk
+	for name in caps:
+		if not name.begins_with("hand") and not name.begins_with("forearm"):
+			sunk = maxf(sunk, SelfBlock.under(caps[name], floor_y) - SelfBlock.MARGIN)
+	_lift = move_toward(_lift, maxf(0.0, _lift * 0.98 + sunk), dt * 0.7)
+	for i in range(_at.size()):
+		_at[i].y += _lift
 
 ## Where hand `n` (0 left) is trying to get to, in the body's space.
 func _hand_goal(n: int, what: int, sore: Dictionary, floor_y: float) -> Vector3:
@@ -436,18 +450,92 @@ func _arm_to(upper: int, goal: Vector3, pole: Vector3) -> void:
 
 func _limit_shoulder(upper: int) -> void:
 	var side := -1.0 if upper == L_ARM else 1.0
-	var way := _turned[CHEST].transposed() * (_at[upper + 1] - _at[upper]).normalized()
-	var held := way
-	held.z = minf(held.z, sin(deg_to_rad(PainMotion.SHOULDER_BACK)))
-	held.x = side * maxf(held.x * side, -sin(deg_to_rad(PainMotion.SHOULDER_ACROSS)))
-	held = held.normalized()
-	if way.angle_to(held) < 0.01:
+	var into := _turned[CHEST].transposed()
+	var u := into * (_at[upper + 1] - _at[upper]).normalized()
+	var angles := PainMotion.shoulder_angles(u, into * (_at[upper + 2] - _at[upper + 1]).normalized(), side)
+	var most := PainMotion.shoulder_most(angles[1])
+	if angles[0] > most:
+		var a := deg_to_rad(angles[1])
+		var e := deg_to_rad(most - 0.5)
+		var held := Vector3(sin(a) * sin(e) * side, -cos(e), -cos(a) * sin(e))
+		var turn := Basis(Quaternion(_turned[CHEST] * u, _turned[CHEST] * held))
+		for i in [upper, upper + 1]:
+			_turned[i] = turn * _turned[i]
+		_at[upper + 1] = _at[upper] + turn * (_at[upper + 1] - _at[upper])
+		_at[upper + 2] = _at[upper] + turn * (_at[upper + 2] - _at[upper])
+		u = held
+		angles = PainMotion.shoulder_angles(u, into * (_at[upper + 2] - _at[upper + 1]).normalized(), side)
+	if is_nan(angles[2]):
 		return
-	var turn := Basis(Quaternion(_turned[CHEST] * way, _turned[CHEST] * held))
-	for i in [upper, upper + 1]:
-		_turned[i] = turn * _turned[i]
-	_at[upper + 1] = _at[upper] + turn * (_at[upper + 1] - _at[upper])
-	_at[upper + 2] = _at[upper] + turn * (_at[upper + 2] - _at[upper])
+	var over: float = angles[2] - clampf(angles[2], -PainMotion.TURN_IN, PainMotion.TURN_OUT)
+	if absf(over) > 0.1: # the forearm goes back round the upper arm
+		var back := Basis((_turned[CHEST] * u).normalized(), deg_to_rad(over) * side)
+		_turned[upper] = back * _turned[upper]
+		_turned[upper + 1] = back * _turned[upper + 1]
+		_at[upper + 1] = _at[upper] + back * (_at[upper + 1] - _at[upper])
+		_at[upper + 2] = _at[upper] + back * (_at[upper + 2] - _at[upper])
+
+## The parts of him as they are posed, in his own space.
+func capsules() -> Dictionary:
+	return SelfBlock.capsules(_at, _turned, _rest)
+
+## [metres, which] of the worst of him going through himself or the ground.
+func overlap() -> Array:
+	return SelfBlock.overlap(capsules(), _floor_y())
+
+func _floor_y() -> float:
+	return (global_transform.affine_inverse() * Vector3(global_position.x, _ground.height(global_position.x, global_position.z), global_position.z)).y
+
+## An arm that would pass into him or the ground stops there and slides along: the hand, then the elbow, is
+## moved out the way it came. Where the shoulder will not let it go that way, the nearest free place is
+## taken instead. Returns where the hand ends up.
+func _clear_arm(upper: int, goal: Vector3, pole: Vector3) -> Vector3:
+	var side := "l" if upper == L_ARM else "r"
+	var floor_y := _floor_y()
+	var wanted := goal
+	_arm_to(upper, goal, pole)
+	var hit := _arm_hit(side, floor_y)
+	for _round in range(8):
+		if hit[0] <= 0.0:
+			return _at[upper + 2]
+		goal += (hit[1] as Vector3) * (float(hit[0]) + 0.012)
+		if hit[2]:
+			pole = (pole.normalized() + (hit[1] as Vector3) * 0.8).normalized()
+		_arm_to(upper, goal, pole)
+		hit = _arm_hit(side, floor_y)
+	if hit[0] <= 0.0:
+		return _at[upper + 2]
+	var out := -1.0 if upper == L_ARM else 1.0
+	var chest := Transform3D(_turned[CHEST], _at[CHEST])
+	var places: Array = [goal, wanted + Vector3(0.0, 0.12, 0.0), wanted + _turned[CHEST] * Vector3(out * 0.18, 0.0, -0.08),
+		chest * Vector3(out * 0.30, -0.05, -0.28), chest * Vector3(out * 0.48, 0.0, -0.02), chest * Vector3(out * 0.12, 0.10, -0.36),
+		chest * Vector3(out * 0.34, -0.38, -0.10), chest * Vector3(out * 0.30, 0.34, -0.12), _at[upper] + Vector3(0.0, 0.34, 0.0) + _turned[CHEST] * Vector3(out * 0.22, 0.0, -0.12)]
+	var poles: Array = [pole, _turned[CHEST] * Vector3(out, -0.2, 0.2), _turned[CHEST] * Vector3(out * 0.4, -0.3, -1.0), Vector3.UP]
+	var best: Array = [INF, goal, pole]
+	for place in places:
+		for p in poles:
+			_arm_to(upper, place, p)
+			var score := maxf(0.0, _arm_hit(side, floor_y)[0]) * 20.0 + _at[upper + 2].distance_to(wanted)
+			if score < best[0]:
+				best = [score, place, p]
+	_arm_to(upper, best[1], best[2])
+	return _at[upper + 2]
+
+## [how far an arm is where it cannot be, the way out, whether that takes the elbow].
+func _arm_hit(side: String, floor_y: float) -> Array:
+	var caps := capsules()
+	var hit := SelfBlock.worst(caps, SelfBlock.arm_pairs(side))
+	var deep: float = float(hit[0]) - SelfBlock.MARGIN
+	var out: Vector3 = hit[1]
+	var named: String = hit[2]
+	var elbow := not named.begins_with("hand")
+	for part in ["forearm_", "hand_", "upper_arm_"]:
+		var d := SelfBlock.under(caps[part + side], floor_y) - SelfBlock.MARGIN
+		if d > deep:
+			deep = d
+			out = Vector3.UP
+			elbow = part != "hand_"
+	return [deep, out, elbow]
 
 ## A leg from its angles in degrees: hip flexion, abduction, outward turn, knee, and the toes.
 func _set_leg(thigh: int, flex: float, abd: float, rot: float, knee: float, point: float) -> void:
@@ -480,24 +568,25 @@ func _leg_angles(thigh: int) -> PackedFloat32Array:
 			knee = -knee
 	return PackedFloat32Array([rad_to_deg(flex), rad_to_deg(abd), rad_to_deg(-turn * side), rad_to_deg(knee)])
 
-## Lifts a knee or foot that has gone into the ground, by whichever joint gets it out.
+## Moves a knee or foot out of the ground, the other leg or his trunk, by whichever joint gets it out.
 func _leg_off_ground(thigh: int, floor_y: float) -> void:
-	var side := -1.0 if thigh == L_THIGH else 1.0
+	if _sunk(thigh, floor_y) <= 0.0:
+		return
 	var at := PainMotion.L_FLEX if thigh == L_THIGH else PainMotion.R_FLEX
 	var now: Array[float] = []
 	for i in range(5):
-		now.append(motion.shown(at + i) if motion != null else 0.0)
+		now.append(motion.shown(at + i) if motion != null else 15.0)
 	if motion == null:
 		var read := _leg_angles(thigh)
 		for i in range(4):
-			now[i] = read[i]
-	for _round in range(10):
-		var deep := _sunk(thigh, floor_y)
-		if deep <= 0.0:
+			now[i] = clampf(read[i], PainMotion.LOW[at + i], PainMotion.HIGH[at + i])
+	for _round in range(14):
+		_set_leg(thigh, now[0], now[1], now[2], now[3], now[4])
+		var least := _sunk(thigh, floor_y)
+		if least <= 0.0:
 			return
 		var best: Array[float] = []
-		var least := deep
-		for change in [[0, 9.0], [0, -9.0], [1, 9.0], [1, -9.0], [3, 12.0], [3, -12.0]]:
+		for change in [[0, 8.0], [0, -8.0], [1, 7.0], [1, -7.0], [3, 11.0], [3, -11.0], [2, 10.0], [2, -10.0]]:
 			var trial := now.duplicate()
 			var i: int = change[0]
 			trial[i] = clampf(trial[i] + float(change[1]), PainMotion.LOW[PainMotion.L_FLEX + i], PainMotion.HIGH[PainMotion.L_FLEX + i])
@@ -512,8 +601,14 @@ func _leg_off_ground(thigh: int, floor_y: float) -> void:
 		if best.is_empty():
 			return
 
+## How badly a leg is where it cannot be.
 func _sunk(thigh: int, floor_y: float) -> float:
-	return maxf(0.0, floor_y + 0.065 - _at[thigh + 1].y) + maxf(0.0, floor_y + 0.07 - _at[thigh + 2].y)
+	var side := "l" if thigh == L_THIGH else "r"
+	var caps := capsules()
+	var deep := maxf(0.0, float(SelfBlock.worst(caps, SelfBlock.leg_pairs(side))[0]) - SelfBlock.MARGIN)
+	for part in ["thigh_", "shin_", "foot_"]:
+		deep += maxf(0.0, SelfBlock.under(caps[part + side], floor_y) - SelfBlock.MARGIN)
+	return deep
 
 ## Holds a body posed from the ragdoll inside its joints.
 func _limit() -> void:
@@ -541,7 +636,7 @@ func _limit() -> void:
 		var f := PainMotion.L_FLEX
 		_set_leg(thigh, clampf(a[0], PainMotion.LOW[f], PainMotion.HIGH[f]), clampf(a[1], PainMotion.LOW[f + 1], PainMotion.HIGH[f + 1]),
 			clampf(a[2], PainMotion.LOW[f + 2], PainMotion.HIGH[f + 2]), clampf(a[3], PainMotion.LOW[f + 3], PainMotion.HIGH[f + 3]), 15.0)
-		_arm_to(L_ARM if n == 0 else R_ARM, hands[n], elbows[n])
+		_clear_arm(L_ARM if n == 0 else R_ARM, hands[n], elbows[n])
 
 ## While he falls, legs straightened by the limits are kept out of the earth.
 func _keep_up() -> void:

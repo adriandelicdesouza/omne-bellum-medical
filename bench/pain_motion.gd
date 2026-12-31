@@ -17,8 +17,34 @@ const LOW: Array[float] = [-180, -10, -25, -25, -30, -65, -45, -75,
 const HIGH: Array[float] = [180, 55, 50, 25, 30, 60, 45, 75,
 	120, 40, 45, 145, 35, 120, 40, 45, 145, 35]
 const ELBOW_MOST: float = 145.0
-const SHOULDER_BACK: float = 50.0 ## How far behind the trunk an upper arm goes, degrees.
-const SHOULDER_ACROSS: float = 45.0 ## And how far across the body.
+## The shoulder, after the AAOS figures as Physiopedia gives them: flexion 180, extension 40 to 60,
+## abduction 160 to 180, adduction 30, internal rotation 70, external rotation 90.
+## [which way the arm is raised (0 forward, 90 out to its side, 180 back, -90 across), how far from hanging]
+const SHOULDER_REACH: Array = [[-180.0, 50.0], [-135.0, 12.0], [-90.0, 30.0], [0.0, 180.0], [90.0, 170.0], [135.0, 90.0], [180.0, 50.0]]
+const TURN_IN: float = 70.0
+const TURN_OUT: float = 90.0
+
+## The furthest an upper arm goes from hanging when raised that way.
+static func shoulder_most(azimuth: float) -> float:
+	for i in range(1, SHOULDER_REACH.size()):
+		if azimuth <= SHOULDER_REACH[i][0]:
+			return lerpf(SHOULDER_REACH[i - 1][1], SHOULDER_REACH[i][1], inverse_lerp(SHOULDER_REACH[i - 1][0], SHOULDER_REACH[i][0], azimuth))
+	return SHOULDER_REACH[-1][1]
+
+## [raised from hanging, which way, turned outward] of an arm, in degrees. `upper` and `fore` are the
+## directions of its two bones in the chest's space (x his right, y up, z back), `side` +1 for his right.
+## The turn is NAN while the arm is too straight, or too near straight up, to tell it.
+static func shoulder_angles(upper: Vector3, fore: Vector3, side: float) -> Array:
+	var u := upper.normalized()
+	var raised := rad_to_deg(u.angle_to(Vector3.DOWN))
+	var way := rad_to_deg(atan2(u.x * side, -u.z)) if raised > 1.0 and raised < 179.0 else 0.0
+	var turn := NAN
+	var bend := fore - u * fore.dot(u)
+	if bend.length() > 0.25 and raised < 155.0:
+		# where the elbow would bend if the arm had only been raised: ahead, carried along with it
+		var ahead := Vector3.FORWARD if raised < 0.5 else Quaternion(Vector3.DOWN, u) * Vector3.FORWARD
+		turn = rad_to_deg(ahead.signed_angle_to(bend.normalized(), u)) * -side
+	return [raised, way, turn]
 
 ## How a man lies, as the roll that goes with it. He stays as he fell unless he has a reason to turn.
 const LIE_ROLL: Dictionary = {"back": 0.0, "front": 180.0, "left": 80.0, "right": -80.0}

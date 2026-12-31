@@ -347,6 +347,11 @@ func _finish() -> void:
 	var view_script: GDScript = load("res://bench/casualty_view.gd")
 	var worst := {"knee": 0.0, "spread": 0.0, "flex_hi": 0.0, "flex_lo": 0.0, "elbow": 0.0, "trunk": 0.0, "under": 0.0}
 	var seen: Dictionary = {}
+	var deep: Dictionary = {} # which part in which: the deepest it ever went
+	var frames_all := 0
+	var frames_over := 0
+	var raised_past := 0.0
+	var turned_past := 0.0
 	for case in [["thigh_l", true, 1], ["shin_r", true, 2], ["forearm_r", true, 3], ["lower_torso", false, 4], ["upper_torso", false, 5], ["head", false, 6], ["thigh_r", true, 7]]:
 		var man := Rifleman.new()
 		var casualty := MedCasualty.new(case[2])
@@ -382,6 +387,18 @@ func _finish() -> void:
 				if flex > -90.0:
 					worst["flex_hi"] = maxf(worst["flex_hi"], flex)
 					worst["flex_lo"] = minf(worst["flex_lo"], flex)
+			var chest_into: Basis = (view._turned[SoldierView.CHEST] as Basis).transposed()
+			for arm in [SoldierView.L_ARM, SoldierView.R_ARM]:
+				var a := PainMotion.shoulder_angles(chest_into * (at[arm + 1] - at[arm]), chest_into * (at[arm + 2] - at[arm + 1]), -1.0 if arm == SoldierView.L_ARM else 1.0)
+				raised_past = maxf(raised_past, a[0] - PainMotion.shoulder_most(a[1]))
+				if not is_nan(a[2]):
+					turned_past = maxf(turned_past, maxf(a[2] - PainMotion.TURN_OUT, -PainMotion.TURN_IN - a[2]))
+			var through: Array = view.overlap()
+			if view.motion != null:
+				deep[through[1]] = maxf(deep.get(through[1], 0.0), through[0])
+				frames_all += 1
+				if through[0] > 0.03:
+					frames_over += 1
 			for arm in [SoldierView.L_ARM, SoldierView.R_ARM]:
 				worst["elbow"] = maxf(worst["elbow"], rad_to_deg((at[arm + 1] - at[arm]).angle_to(at[arm + 2] - at[arm + 1])))
 			worst["trunk"] = maxf(worst["trunk"], rad_to_deg((hips * Vector3.UP).angle_to(view._turned[SoldierView.CHEST] * Vector3.UP)))
@@ -398,5 +415,12 @@ func _finish() -> void:
 	_check(worst["trunk"] <= 62.0, "the trunk does not fold past its range")
 	_check(worst["under"] < 0.03, "nothing goes into the ground")
 	_check(seen.size() >= 7, "he does many different things")
+	var listed: Array = deep.keys()
+	listed.sort_custom(func(a: String, b: String) -> bool: return deep[a] > deep[b])
+	for name in listed.slice(0, 8):
+		print("     %.3f m  %s" % [deep[name], name])
+	print("     %d of %d moments past 3 cm; shoulder past by %.1f, turned past by %.1f degrees" % [frames_over, frames_all, raised_past, turned_past])
+	_check(raised_past < 1.5 and turned_past < 1.5, "no shoulder leaves its range")
+	_check(not listed.is_empty() and deep[listed[0]] < 0.05 and frames_over < frames_all / 200, "no part of him goes into another or into the ground")
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
