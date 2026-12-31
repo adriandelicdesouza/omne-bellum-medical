@@ -1,6 +1,10 @@
 extends Node3D
 ## The test bench: one casualty, any weapon, any angle. Click on him to shoot from where you look.
 
+## Instruments in surgery mode, by key: [step, what it is called].
+const TOOLS: Dictionary = {KEY_Q: ["clamp", "clamp"], KEY_E: ["suture", "suture"], KEY_R: ["release", "release clamp"],
+	KEY_Y: ["cut_open", "scalpel"], KEY_U: ["draw_out", "forceps"], KEY_I: ["stitch", "stitch"], KEY_O: ["pack_organ", "pack organ"],
+	KEY_P: ["drain", "drain"], KEY_G: ["set_bone", "set bone"], KEY_H: ["cast", "plaster"], KEY_J: ["clean", "clean"]}
 const STANCES: Dictionary = {KEY_1: 1.0, KEY_2: 0.5, KEY_3: 0.0}
 const RANGES: Array[float] = [10.0, 50.0, 100.0, 300.0, 500.0]
 const COLOURS: Dictionary = {"brain": Color(0.72, 0.55, 0.55), "heart": Color(0.55, 0.06, 0.07), "lung": Color(0.74, 0.45, 0.45),
@@ -22,6 +26,7 @@ var last: String = "Click on him to shoot."
 var medic: bool = false
 var paused: bool = false
 var speed: float = 1.0
+var surgery: bool = false
 
 var _arms: Array = []
 var _organs := Node3D.new()
@@ -106,6 +111,25 @@ func treat(what: String) -> void:
 	var why := casualty.treat(what, medic)
 	last = why if not why.is_empty() else "%s..." % {"bandage": "Bandaging", "tourniquet": "Tying a tourniquet", "pack": "Packing the wound"}[what]
 	_refresh()
+
+func operate(what: String) -> void:
+	var why := casualty.operate(what)
+	last = why if not why.is_empty() else "Working..."
+	_refresh()
+
+## The line that tells the surgeon what is in front of him.
+func _surgery_lines() -> PackedStringArray:
+	var tools: PackedStringArray = []
+	for key in TOOLS:
+		tools.append("%s %s" % [OS.get_keycode_string(key), TOOLS[key][1]])
+	var w := casualty.to_repair()
+	var next := "Nothing left to repair."
+	if not w.is_empty():
+		var step: String = MedCasualty.repair_steps(w)[(w["done"] as Array).size()]
+		for key in TOOLS:
+			if TOOLS[key][0] == step:
+				next = "%s: next, %s" % [String(BodyModel.WORDS[w["part"]]).capitalize(), TOOLS[key][1]]
+	return PackedStringArray(["", "SURGERY    %s    anaesthetic (N): %s" % [next, "given" if casualty.numbed else "none"], ", ".join(tools)])
 
 func _process(delta: float) -> void:
 	if not paused:
@@ -224,9 +248,11 @@ func _write() -> void:
 		lines.append("Treatment: %.0f s to go" % ceilf(float(casualty.action["left"])))
 	lines.append("")
 	lines.append_array(casualty.describe(BodyModel.WORDS))
+	if surgery:
+		lines.append_array(_surgery_lines())
 	lines.append_array(["", "Left click: shoot   Right drag: walk round him   Wheel: nearer, further",
 		"B: bandage   T: tourniquet   K: pack   M: medic   L: realism   Space: stop time   F: faster",
-		"W: weapon   D: distance   X: inside view   1 2 3: standing, kneeling, lying   C: clear"])
+		"W: weapon   D: distance   X: inside view   1 2 3: standing, kneeling, lying   C: clear   S: surgery"])
 	_text.text = "\n".join(lines)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -242,7 +268,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		if STANCES.has(event.physical_keycode):
 			set_stance(STANCES[event.physical_keycode])
 			return
+		if surgery and TOOLS.has(event.physical_keycode):
+			operate(TOOLS[event.physical_keycode][0])
+			return
 		match event.physical_keycode:
+			KEY_S:
+				surgery = not surgery
+				inside_view = surgery
+			KEY_N: casualty.numbed = surgery
 			KEY_W: arm_index = (arm_index + 1) % _arms.size()
 			KEY_D: range_index = (range_index + 1) % RANGES.size()
 			KEY_X: inside_view = not inside_view

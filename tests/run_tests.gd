@@ -89,5 +89,18 @@ func _init() -> void:
 		_run(simple, 4.1)
 		_check(simple.bleeding() == 0.0, "below elaborate a bandage closes a neck wound (level %d)" % level)
 
+	var torn := _shot_in("thigh_l", true, [])
+	torn.treat("tourniquet")
+	_run(torn, 3.1)
+	_check(torn.operate("suture") != "", "suturing before clamping is the wrong step")
+	for step in ["clamp", "suture", "release"]:
+		_check(torn.operate(step) == "", "%s the thigh artery" % step)
+		_run(torn, float(MedCasualty.STEP_SEC[step]) + 0.1)
+	_check(torn.bleeding() == 0.0 and not torn.wounds[0]["tied"] and torn.to_repair().is_empty(), "the repaired artery holds with the tourniquet off")
+
+	var stuck := MedCasualty.new(3)
+	stuck.add_path([{"part": "shin_r", "deposit_j": 300.0, "depth": 0.1, "bone": true, "cut": false, "organs": [], "exit": false}])
+	_check(MedCasualty.repair_steps(stuck.wounds[0]) == ["cut_open", "draw_out", "stitch", "set_bone", "cast"], "a bullet in a broken shin takes five steps")
+
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
