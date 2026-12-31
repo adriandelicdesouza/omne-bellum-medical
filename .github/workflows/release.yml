@@ -1,0 +1,48 @@
+name: Build and release
+
+# A new config/version on main publishes a release with a Windows on Arm build. Other pushes only test and build.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GODOT_VERSION: "4.8"
+      GODOT_LINUX_SHA512: 3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b
+      GODOT_TEMPLATES_SHA512: 1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot and its export templates
+        run: |
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          templates="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          curl -fsSL --retry 3 -o /tmp/godot.zip "$base/$editor.zip"
+          curl -fsSL --retry 3 -o /tmp/templates.zip "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          echo "$GODOT_LINUX_SHA512  /tmp/godot.zip" | sha512sum -c -
+          echo "$GODOT_TEMPLATES_SHA512  /tmp/templates.zip" | sha512sum -c -
+          mkdir -p "$HOME/godot" "$templates"
+          unzip -q /tmp/godot.zip -d "$HOME/godot"
+          unzip -qj /tmp/templates.zip templates/version.txt 'templates/windows_*_arm64*' templates/linux_release.x86_64 -d "$templates"
+          chmod +x "$HOME/godot/$editor"
+          echo "GODOT_BIN=$HOME/godot/$editor" >> "$GITHUB_ENV"
+      - name: Test and build
+        run: |
+          version="$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          bash tools/build_windows.sh "$version" "$RUNNER_TEMP/release"
+      - name: Publish the release if this version has none
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already published. Leaving it alone."
+          else
+            gh release create "v$VERSION" "$RUNNER_TEMP"/release/*.zip --target "$GITHUB_SHA" \
+              --title "v$VERSION" --notes-file "docs/releases/v$VERSION.md"
+          fi

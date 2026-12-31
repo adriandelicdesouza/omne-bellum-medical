@@ -35,3 +35,8 @@ Tests: `godot --headless --import`, then `godot --headless -s tests/run_tests.gd
 | `addons/omne_medical/` | The system. This is the part the game takes in |
 | `bench/` | The test bench, and `stubs/` for parts of the game it does not need |
 | `scripts/`, `shaders/`, `assets/`, `schemas/` | Copies of game files, at the same paths. Do not edit them here: run `tools/sync_from_game.sh` |
+
+## Releases
+
+Raise `config/version` in `project.godot`, add `docs/releases/v<version>.md` and push to `main`. The workflow
+tests, builds for Windows on Arm and publishes.
