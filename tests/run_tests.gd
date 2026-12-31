@@ -394,6 +394,7 @@ func _finish() -> void:
 	var view_script: GDScript = load("res://bench/casualty_view.gd")
 	await _no_jitter_and_in_range(view_script)
 	await _gets_up(view_script)
+	await _fails_partway(view_script)
 	await _bleeds_to_see(view_script)
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
@@ -548,6 +549,37 @@ func _no_jitter_and_in_range(view_script: GDScript) -> void:
 	_check(forced < looked / 100, "joints stay within 20 degrees of their range in all but 1 in 100 moments")
 	_check(lowest > 0.0, "nothing goes through the ground")
 	_check(still_speed < 0.1, "a limp body comes to rest")
+
+## Half up on one knee when his strength goes: he comes down again, by his own weight.
+func _fails_partway(view_script: GDScript) -> void:
+	var man := Rifleman.new()
+	man.stance = 1.0
+	var casualty := MedCasualty.new(2)
+	var vitals := MedVitals.new()
+	var view: CasualtyView = view_script.new()
+	view.seed_value = 3
+	root.add_child(view)
+	view.setup_man(man, casualty, vitals)
+	view.live(0.001)
+	view._fall()
+	var high := 0.0
+	var since := -1.0
+	for i in range(int(40.0 / TICK)):
+		if since < 0.0 and view.rising == "kneel":
+			since = 0.0
+			high = view.joint(SoldierView.HEAD).y
+		if since >= 0.0:
+			since += TICK
+			casualty.blood = 0.52
+		casualty.step(TICK)
+		vitals.step(casualty, TICK)
+		await _tick(view)
+		if since > 8.0:
+			break
+	var low := view.joint(SoldierView.HEAD).y
+	print("     strength gone while kneeling: head from %.2f to %.2f m, %d failed tries" % [high, low, view.falls_back])
+	_check(since > 0.0 and view.phys != null and view.falls_back == 1 and low < 0.45 and low < high, "he can fail partway up and collapse")
+	view.free()
 
 ## The blood that is drawn follows the record: it comes, grows while he bleeds, stops when that stops.
 func _bleeds_to_see(view_script: GDScript) -> void:

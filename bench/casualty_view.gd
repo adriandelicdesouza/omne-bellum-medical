@@ -150,6 +150,7 @@ func struck(where: Vector3, push: Vector3, hard: float) -> void:
 		motion.jolt(0.5 + hard)
 		_dead_for = 0.0
 	if phys != null: # the part nearest to where it struck takes the blow
+		phys.disturb()
 		var nearest := ""
 		var near := INF
 		for name in phys.body:

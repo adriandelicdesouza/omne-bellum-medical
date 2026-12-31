@@ -60,6 +60,7 @@ const STRONG: Dictionary = {"chest": 180.0, "head": 30.0, "uarm_l": 70.0, "uarm_
 const QUICK: float = 9.0 ## How fast a muscle closes on its angle, radians a second for each radian short.
 const FASTEST: float = 7.0 ## The fastest a joint is driven, radians a second.
 const HARD: float = 9.0 ## QUICK for a ligament at the end of a range,
+const TIGHTENS: float = 0.10 ## Radians past the range by which a ligament is fully tight.
 const LIGAMENT: float = 2.5 ## and how many times the muscle's strength it resists with.
 const SHOULDER_HOLD: float = 90.0 ## Newton metres for each radian past the range.
 const HINGES: Array[String] = ["farm_l", "farm_r", "shin_l", "shin_r"]
@@ -185,9 +186,38 @@ func turn_of(name: String) -> Quaternion:
 	var child: RigidBody3D = body[name]
 	return (parent.global_basis.inverse() * child.global_basis).orthonormalized().get_rotation_quaternion()
 
-func _physics_process(_dt: float) -> void:
+func _physics_process(dt: float) -> void:
+	var slack: bool = balance.is_empty() and tone.values().all(func(t: float) -> bool: return t <= 0.0)
+	_quiet = _quiet + dt if slack and speed() < STICKS_BELOW else 0.0
+	if _quiet > STICKS_AFTER:
+		if not settled:
+			_settle()
+		return
+	if settled:
+		disturb()
 	drive()
 	_assist()
+
+const STICKS_BELOW: float = 0.12 ## assumption: metres a second under which a slack body sticks where it lies,
+const STICKS_AFTER: float = 0.7 ## once it has been that slow for this long.
+var settled: bool = false ## Nobody is moving him and he has come to rest.
+var _quiet: float = 0.0
+
+## Joints and cloth grip once nothing moves: the joints hold as they are and the engine lets him sleep.
+func _settle() -> void:
+	settled = true
+	for name in _joints:
+		_motor(name, Vector3.ZERO, float(STRONG[name]) * 0.5)
+	for part in body.values():
+		(part as RigidBody3D).can_sleep = true
+
+## Something has touched him: his joints are loose again.
+func disturb() -> void:
+	settled = false
+	_quiet = 0.0
+	for part in body.values():
+		(part as RigidBody3D).can_sleep = false
+		(part as RigidBody3D).sleeping = false
 
 ## Balance, which torques at the joints alone cannot give a body this simple: a force that carries his hips
 ## toward a height and a turning force that brings his trunk toward an attitude, both only while something of
@@ -260,17 +290,23 @@ func drive() -> void:
 				var spring := parent.global_basis.orthonormalized() * stop * SHOULDER_HOLD
 				(body[name] as RigidBody3D).apply_torque(spring)
 				parent.apply_torque(-spring)
-			force = float(STRONG[name]) * LIGAMENT * (2.0 if name.begins_with("uarm") else 1.0)
-		if name in HINGES:
-			var hinge: HingeJoint3D = _joints[name]
-			hinge.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, -rate.x)
-			hinge.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, force / HZ)
-			continue
-		var ball: Generic6DOFJoint3D = _joints[name]
-		for i in 3:
-			var letter: String = ["x", "y", "z"][i]
-			ball.set("angular_motor_%s/target_velocity" % letter, -rate[i])
-			ball.set("angular_drive_%s/torque_limit" % letter, force)
+			# it tightens over the first few degrees: a stop that came on all at once would chatter
+			force = lerpf(force, float(STRONG[name]) * LIGAMENT * (2.0 if name.begins_with("uarm") else 1.0), clampf(stop.length() / TIGHTENS, 0.0, 1.0))
+		_motor(name, rate, force)
+
+## Tells a joint's motor how fast to turn (radians a second, in the parent's frame) and how hard it may push.
+func _motor(name: String, rate: Vector3, force: float) -> void:
+	if name in HINGES:
+		var hinge: HingeJoint3D = _joints[name]
+		hinge.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, -rate.x)
+		hinge.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, force / HZ)
+		return
+	var ball: Generic6DOFJoint3D = _joints[name]
+	rate = turn_of(name).inverse() * rate # the engine takes a motor's speed in the turned part's own frame
+	for i in 3:
+		var letter: String = ["x", "y", "z"][i]
+		ball.set("angular_motor_%s/target_velocity" % letter, -rate[i])
+		ball.set("angular_drive_%s/torque_limit" % letter, force)
 
 ## Which way, in the parent's frame and by how much (radians), the joint is past its range.
 func _ligament(name: String) -> Vector3:
