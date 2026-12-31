@@ -276,7 +276,7 @@ func _on_the_ground(delta: float, awake: bool) -> void:
 	var weak := (1.0 if vitals.mind == MedVitals.Mind.ALERT else 0.55) * clampf((casualty.blood - 0.45) * 2.4, 0.1, 1.0)
 	var feel := {
 		"pain": _pain(), "strength": weak * clampf(casualty.breath * 1.6, 0.2, 1.0), "breaths": vitals.breaths,
-		"air": casualty.breath, "zone": zone, "side": side, "awake": awake and not casualty.dead, "dead": casualty.dead,
+		"air": casualty.breath, "zone": zone, "side": side, "part": "" if sore.is_empty() else String(sore["part"]), "awake": awake and not casualty.dead, "dead": casualty.dead,
 		"brain": not casualty.dead and casualty.wounds.any(func(w: Dictionary) -> bool: return "brain" in w["organs"]),
 	}
 	if casualty.dead:

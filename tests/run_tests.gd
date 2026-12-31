@@ -183,6 +183,7 @@ func _init() -> void:
 	_armour()
 	_blunt()
 	_inside_the_skin()
+	_stays_as_he_fell()
 	_finish.call_deferred()
 
 ## Poses of the body to test the organs in: standing, and lying twisted and bent on his side.
@@ -267,6 +268,32 @@ func _inside_the_skin() -> void:
 	_check(brain.x * brain.y * brain.z > 0.65 * skull.x * skull.y * skull.z, "the brain fills most of the skull")
 	var head := MedBody.section("head", 0.03)
 	_check(float(head[0]) - skull.x * 0.5 < 0.014 and float(head[1]) - skull.z * 0.5 < 0.018, "and the skull fills most of the head")
+
+## A man lying wounded for half a minute, feeling this. Returns [his roll at the end, the furthest it ever
+## strayed from where he fell, the motion].
+func _lie_still(roll: float, feel: Dictionary) -> Array:
+	var motion := PainMotion.new(5)
+	var from := PackedFloat32Array()
+	from.resize(PainMotion.COUNT)
+	from[PainMotion.ROLL] = roll
+	motion.start(from)
+	var base := {"pain": 0.8, "strength": 0.9, "breaths": 20.0, "air": 1.0, "zone": "leg", "side": 1.0, "part": "thigh_r", "awake": true, "brain": false, "dead": false}
+	base.merge(feel, true)
+	var strayed := 0.0
+	for i in range(1800):
+		motion.step(1.0 / 60.0, base)
+		strayed = maxf(strayed, absf(wrapf(motion.angle[PainMotion.ROLL] - roll, -180.0, 180.0)))
+	return [motion.angle[PainMotion.ROLL], strayed, motion]
+
+func _stays_as_he_fell() -> void:
+	for case in [["on his face", 180.0, {}], ["on his back", 0.0, {}], ["on his left side", 80.0, {}], ["on his right side", -80.0, {"side": -1.0, "part": "thigh_l"}],
+			["on his face and hit in the arm", 180.0, {"zone": "arm", "part": "forearm_r"}], ["on his face, too weak to turn", 180.0, {"zone": "torso", "part": "upper_torso", "air": 0.6, "strength": 0.3}]]:
+		var result := _lie_still(case[1], case[2])
+		_check(result[1] < 45.0, "%s he stays so (strayed %d degrees)" % [case[0], roundi(result[1])])
+	var breath := _lie_still(180.0, {"zone": "torso", "part": "upper_torso", "air": 0.6})
+	_check((breath[2] as PainMotion).lie == "right" and absf(wrapf(breath[0] + 80.0, -180.0, 180.0)) < 40.0, "a chest wound turns him off his face to breathe")
+	var off := _lie_still(-80.0, {})
+	_check((off[2] as PainMotion).lie == "back", "lying on his wound, he gets off it")
 
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:

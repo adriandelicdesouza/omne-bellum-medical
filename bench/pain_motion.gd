@@ -20,6 +20,12 @@ const ELBOW_MOST: float = 145.0
 const SHOULDER_BACK: float = 50.0 ## How far behind the trunk an upper arm goes, degrees.
 const SHOULDER_ACROSS: float = 45.0 ## And how far across the body.
 
+## How a man lies, as the roll that goes with it. He stays as he fell unless he has a reason to turn.
+const LIE_ROLL: Dictionary = {"back": 0.0, "front": 180.0, "left": 80.0, "right": -80.0}
+const TURN_SEC: float = 3.2
+const TURN_AFTER: float = 3.0 ## assumption: nobody turns himself the moment he lands.
+const TURN_STRENGTH: float = 0.45 ## assumption: a weaker man stays where he is.
+
 ## Where a hand wants to be: the body finds the place.
 enum Hand { WOUND, BY_SIDE, CHEST, BELLY, HEAD, PLANT, DIG, REACH_UP, OTHER_ARM, PULL, CLAW }
 
@@ -32,6 +38,10 @@ var stiffness: float = 20.0
 var effort: float = 0.0 ## 0 to 1, how hard he is working at it.
 var tremor := PackedFloat32Array() ## Added to the angles when shown, degrees.
 var breath_in: float = 0.0 ## 0 to 1.
+var lie: String = "back" ## back, front, left (on his left side) or right.
+var turning_to: String = ""
+var turned_for: Dictionary = {} ## Reasons he has already turned for.
+var _down_for: float = 0.0
 
 var _rng := RandomNumberGenerator.new()
 var _left: float = 1.0 ## Seconds left of this bout.
@@ -58,6 +68,24 @@ func start(from: PackedFloat32Array) -> void:
 		angle[i] = clampf(from[i], LOW[i], HIGH[i])
 		want[i] = angle[i]
 		speed[i] = 0.0
+	var roll := angle[ROLL]
+	lie = "back" if absf(roll) < 45.0 else ("front" if absf(roll) > 135.0 else ("left" if roll > 0.0 else "right"))
+	turning_to = ""
+	turned_for.clear()
+	_down_for = 0.0
+
+## Why he would turn from how he lies now: [what for, to which lie], or [].
+func reason_to_turn(feel: Dictionary) -> Array:
+	var part: String = feel.get("part", "")
+	var wound_side := "left" if float(feel["side"]) < 0.0 else "right"
+	var other := "right" if wound_side == "left" else "left"
+	if lie == "front" and part == "upper_torso" and float(feel["air"]) < 0.9:
+		return ["to breathe", wound_side] # the good lung uppermost
+	if lie == wound_side and part not in ["", "head", "neck", "upper_torso"] and float(feel["pain"]) > 0.3:
+		return ["off the wound", "back"]
+	if lie == "back" and part in ["lower_torso", "groin"] and float(feel["pain"]) > 0.5:
+		return ["to guard his belly", other]
+	return []
 
 ## A sudden jolt through him.
 func jolt(how_much: float) -> void:
@@ -79,7 +107,21 @@ func step(dt: float, feel: Dictionary) -> void:
 	elif not feel["awake"]:
 		_become("limp", 30.0)
 	elif _left <= 0.0 or doing in ["limp", "stiff"]:
+		if doing == "turn" and turning_to != "":
+			lie = turning_to
+		turning_to = ""
 		_choose(feel)
+	if doing != "turn":
+		turning_to = "" # a turn broken off leaves him as he lay
+	_down_for += dt
+	if doing not in ["limp", "stiff", "turn"] and _down_for > TURN_AFTER and strength > TURN_STRENGTH:
+		var why := reason_to_turn(feel)
+		if not why.is_empty() and not turned_for.has(why[0]):
+			turned_for[why[0]] = true
+			turning_to = why[1]
+			doing = "turn"
+			_left = TURN_SEC
+			stiffness = 12.0 # slowly
 	effort = 0.0 if doing in ["limp", "stiff"] else clampf(pain * 1.4, 0.0, 1.0) * strength
 	_pose(feel)
 	# Breathing: uneven, caught short by pain
@@ -132,6 +174,13 @@ func _choose(feel: Dictionary) -> void:
 		"arm": pick = {"cradle": 5.0, "rock": 2.0, "curl": 2.0, "reach": 0.6, "prop": 1.0, "arch": 1.0}
 		"head": pick = {"hold_head": 5.0, "curl": 2.0, "rock": 1.0, "arch": 1.0}
 		_: pick = {"curl": 4.0, "arch": 2.5, "rock": 1.5, "prop": 1.5, "reach": 1.5, "drag": 0.7}
+	if lie == "front":
+		for other in ["arch", "rock", "hug_leg"]:
+			pick.erase(other)
+		pick["drag"] = 1.0
+		pick["prop"] = 2.0
+	else:
+		pick.erase("drag")
 	pick.erase(_last) # never the same twice running
 	# Rests between bouts: longer the weaker he is, and most of the time once morphine has him
 	var resting := doing != "rest" and doing != "stunned" and (_rng.randf() < 0.25 + (1.0 - strength) * 0.6 or pain < 0.25)
@@ -236,8 +285,15 @@ func _pose(feel: Dictionary) -> void:
 			_leg(-1.0, 40.0 + 15.0 * wave * e, 10.0, 70.0 + 25.0 * slow * e)
 			_leg(1.0, 15.0 + 10.0 * slow, 8.0, 20.0 + 20.0 * push * e)
 			_by_side(s, Hand.REACH_UP, Hand.WOUND)
-		"drag": # over onto his front, clawing along
-			_trunk(180.0 - s * 22.0 + wave * 10.0, 14.0 + 8.0 * push, -15.0, wave * 14.0, wave * 16.0, -40.0 + 25.0 * slow, wave * 30.0)
+		"turn": # pushing himself over with an arm and the far leg
+			var over := 1.0 if wrapf(LIE_ROLL[turning_to] - LIE_ROLL[lie], -180.0, 180.0) >= 0.0 else -1.0
+			var done := clampf(1.0 - _left / TURN_SEC, 0.0, 1.0)
+			_trunk(LIE_ROLL[lie] + wrapf(LIE_ROLL[turning_to] - LIE_ROLL[lie], -180.0, 180.0) * smoothstep(0.15, 0.9, done), 0.0, 14.0, 0.0, -over * 16.0, 14.0, -over * 20.0)
+			_leg(over, 75.0, 10.0, 100.0)
+			_leg(-over, 15.0, 6.0, 25.0)
+			_by_side(over, Hand.PLANT, Hand.WOUND)
+		"drag": # on his front, clawing along
+			_trunk(180.0 + wave * 10.0, 14.0 + 8.0 * push, -15.0, wave * 14.0, wave * 16.0, -40.0 + 25.0 * slow, wave * 30.0)
 			_leg(-1.0, 8.0 + 30.0 * push, 8.0 + 25.0 * push, 15.0 + 80.0 * push, 30.0)
 			_leg(1.0, 8.0 + 30.0 * push_other, 8.0 + 25.0 * push_other, 15.0 + 80.0 * push_other, 30.0)
 			_both(Hand.PULL if push > 0.3 else Hand.CLAW, Hand.PULL if push_other > 0.3 else Hand.CLAW)
@@ -257,3 +313,35 @@ func _pose(feel: Dictionary) -> void:
 			_leg(-1.0, 4.0, 12.0, 8.0, 30.0)
 			_leg(1.0, 14.0, 14.0, 24.0, 35.0)
 			_both(Hand.BY_SIDE, Hand.BY_SIDE)
+	if doing != "turn":
+		_hold_lie(wave)
+
+## Keeps a behaviour on the side he lies on, and makes it fit a man on his face.
+func _hold_lie(wave: float) -> void:
+	var sway := 0.0
+	match doing:
+		"curl", "arch", "hold_head": sway = wave * 9.0 * effort
+		"cradle", "rock": sway = sin(_time * 2.4) * 20.0 * effort
+		"prop", "reach": sway = _side * 8.0
+		"drag": sway = wave * 8.0 * effort
+	want[ROLL] = wrapf(float(LIE_ROLL[lie]) + sway, -180.0, 180.0)
+	if lie != "front":
+		return
+	# Face down the ground is where his knees and chest would go: hips and back bend the other way, the
+	# knees go out to the side, the feet come up and the face turns to one side
+	want[PITCH] = 0.0
+	want[SPINE_F] = clampf(-absf(want[SPINE_F]) * 0.3, -16.0, 0.0)
+	want[NECK_F] = -20.0
+	want[NECK_T] = _side * 55.0 + wave * 10.0
+	if doing in ["limp", "stiff"]:
+		return
+	for at in [0, LEG]:
+		var flex := want[L_FLEX + at]
+		want[L_FLEX + at] = minf(flex * 0.15, 10.0)
+		want[L_ABD + at] = clampf(want[L_ABD + at] + flex * 0.2, -5.0, 32.0)
+		want[L_KNEE + at] = minf(want[L_KNEE + at], 105.0)
+	if doing == "prop": # up on his forearms
+		want[SPINE_F] = -22.0
+		want[NECK_F] = -32.0
+		want[NECK_T] = wave * 30.0
+		_both(Hand.PLANT, Hand.PLANT)
