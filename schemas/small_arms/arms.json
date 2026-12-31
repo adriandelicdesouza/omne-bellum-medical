@@ -1,0 +1,70 @@
+{
+  "sources": {
+    "rifle_west": "990 m/s with M193 and 700-950 rounds a minute: https://en.wikipedia.org/wiki/Comparison_of_the_AK-47_and_M16. The M855 figures here (948 m/s, G7 0.151) are published values with no source page recorded.",
+    "penetration": "7.62 mm ball goes through 13 to 18 inches of pine, 4.5 to 5 inches of dry loose sand and 2 inches of concrete at 25 to 100 m: US Army FM 3-06.11, table 7-3. The other calibres are scaled from it by eye.",
+    "report": "Which recording in assets/sounds it fires with, and sound sets its weight: under 1 gives more boom and less snap. The 5.45 mm rifles use a 7.62x39 mm AK-47, the nearest there is.",
+    "gel_m": "How deep a bullet goes in 10% ballistic gelatin from the muzzle, and yaw_m how deep before it turns sideways. 9x18: 21.4 inches, https://brassfetcher.com/Handguns/9mm%20Makarov/9mm%20Makarov%2010%25%20gelatin%20results.pdf. 5.45 mm turns over early, with its widest cavity near 10 cm: https://en.wikipedia.org/wiki/5.45x39mm (Fackler). All the other figures are an assumption, with no source page recorded.",
+    "bullet_mm": "Width and length of the bullet, for its crack. assumption: general knowledge, no source page recorded. The length counts only by its fourth root.",
+    "press": "How a near miss holds a man down: strength of one bullet, how far off it still counts in metres, and how long it lasts next to a rifle. Machine guns and heavier rounds do more, faster and for longer, pistols less and only close by, as in the game Squad: https://www.joinsquad.com/archive/infantry-combat-overhaul-10b70 and https://www.joinsquad.com/updates/squad-9-0-release-notes. The numbers are an assumption, tuned by play.",
+    "everything_else": "assumption: general knowledge of this kind of weapon or tuned by play. No source page recorded."
+  },
+  "materials": {
+    "leaf": 60.0,
+    "wood": 1.0,
+    "earth": 0.30,
+    "stone": 0.13,
+    "steel": 0.022
+  },
+  "cartridges": {
+    "5.56": {"mass_g": 4.02, "bore_mm": 5.7, "bullet_mm": 23.0, "g7": 0.151, "wood_m": 0.36, "gel_m": 0.40, "yaw_m": 0.12},
+    "5.45": {"mass_g": 3.43, "bore_mm": 5.6, "bullet_mm": 25.5, "g7": 0.168, "wood_m": 0.36, "gel_m": 0.55, "yaw_m": 0.07},
+    "7.62n": {"mass_g": 11.3, "bore_mm": 7.8, "bullet_mm": 31.5, "g7": 0.243, "wood_m": 0.46, "gel_m": 0.65, "yaw_m": 0.16},
+    "7.62r": {"mass_g": 9.8, "bore_mm": 7.9, "bullet_mm": 32.3, "g7": 0.206, "wood_m": 0.46, "gel_m": 0.65, "yaw_m": 0.14},
+    "9x19": {"mass_g": 8.0, "bore_mm": 9.0, "bullet_mm": 15.5, "g7": 0.075, "wood_m": 0.20, "gel_m": 0.65, "yaw_m": 0.45},
+    "9x18": {"mass_g": 6.1, "bore_mm": 9.3, "bullet_mm": 11.5, "g7": 0.055, "wood_m": 0.14, "gel_m": 0.54, "yaw_m": 0.40}
+  },
+  "arms": {
+    "rifle_west": {
+      "name": "Rifle, 5.56 mm", "kind": "rifle", "press": [0.20, 6.0, 1.0], "cartridge": "5.56", "speed": 948, "rpm": 800, "modes": ["semi", "burst"], "magazine": 30, "pouches": 6,
+      "reload": 2.6, "reload_empty": 3.3, "kick": [0.62, 0.22], "mass": 3.99, "length": 1.0, "moa": 2.0, "zeros": [100, 200, 300, 400, 500, 600], "zero": 200, "model": "assault_rifle", "report": "rifle_west", "parts": "rifle_west", "sound": 1.0
+    },
+    "rifle_east": {
+      "name": "Assault rifle, 5.45 mm", "kind": "rifle", "press": [0.20, 6.0, 1.0], "cartridge": "5.45", "speed": 880, "rpm": 650, "modes": ["semi", "auto"], "magazine": 30, "pouches": 6,
+      "reload": 2.8, "reload_empty": 3.7, "kick": [0.52, 0.26], "mass": 3.6, "length": 0.94, "moa": 3.2, "zeros": [100, 200, 300, 400, 500, 600], "zero": 300, "model": "curved_rifle", "report": "rifle_east", "parts": "rifle_east", "sound": 1.04
+    },
+    "gun_west": {
+      "name": "Light machine gun, 5.56 mm", "kind": "machine_gun", "press": [0.24, 7.5, 1.6], "cartridge": "5.56", "speed": 915, "rpm": 800, "modes": ["auto"], "magazine": 200, "pouches": 3,
+      "reload": 6.8, "reload_empty": 7.4, "kick": [0.42, 0.34], "mass": 10.0, "length": 1.04, "moa": 4.0, "zeros": [300, 400, 500, 600, 700, 800], "zero": 300, "model": "belt_gun", "report": "lmg_west", "parts": "lmg_west", "sound": 0.93, "bipod": true
+    },
+    "gun_east": {
+      "name": "Light machine gun, 5.45 mm", "kind": "machine_gun", "press": [0.24, 7.5, 1.6], "cartridge": "5.45", "speed": 960, "rpm": 600, "modes": ["semi", "auto"], "magazine": 45, "pouches": 7,
+      "reload": 3.0, "reload_empty": 3.9, "kick": [0.44, 0.26], "mass": 5.46, "length": 1.06, "moa": 3.0, "zeros": [100, 200, 300, 400, 500, 600], "zero": 300, "model": "heavy_curved_rifle", "report": "lmg_east", "parts": "lmg_east", "sound": 0.98, "bipod": true
+    },
+    "marksman_west": {
+      "name": "Marksman rifle, 7.62 mm", "kind": "marksman", "press": [0.30, 6.5, 1.3], "cartridge": "7.62n", "speed": 795, "rpm": 400, "modes": ["semi"], "magazine": 20, "pouches": 5,
+      "reload": 2.9, "reload_empty": 3.6, "kick": [1.75, 0.45], "mass": 5.3, "length": 1.12, "moa": 1.0, "zeros": [100, 200, 300, 400, 500, 600, 700, 800], "zero": 300, "model": "scoped_wood", "report": "marksman_west", "parts": "marksman_west", "sound": 1.0, "zoom": 6.0
+    },
+    "marksman_east": {
+      "name": "Marksman rifle, 7.62 mm", "kind": "marksman", "press": [0.30, 6.5, 1.3], "cartridge": "7.62r", "speed": 830, "rpm": 350, "modes": ["semi"], "magazine": 10, "pouches": 7,
+      "reload": 2.9, "reload_empty": 3.7, "kick": [1.65, 0.50], "mass": 4.7, "length": 1.22, "moa": 1.4, "zeros": [100, 200, 300, 400, 500, 600, 700, 800], "zero": 300, "model": "scoped_curved", "report": "marksman_east", "parts": "marksman_east", "sound": 1.0, "zoom": 4.0
+    },
+    "pistol_west": {
+      "name": "Pistol, 9 mm", "kind": "pistol", "press": [0.10, 3.0, 0.6], "cartridge": "9x19", "speed": 381, "rpm": 420, "modes": ["semi"], "magazine": 15, "pouches": 2,
+      "reload": 1.7, "reload_empty": 2.1, "kick": [1.9, 0.6], "mass": 0.95, "length": 0.22, "moa": 7.0, "zeros": [25], "zero": 25, "model": "pistol", "report": "pistol_west", "parts": "pistol_west", "sound": 1.0
+    },
+    "pistol_east": {
+      "name": "Pistol, 9 mm short", "kind": "pistol", "press": [0.10, 3.0, 0.6], "cartridge": "9x18", "speed": 315, "rpm": 420, "modes": ["semi"], "magazine": 8, "pouches": 2,
+      "reload": 1.7, "reload_empty": 2.1, "kick": [1.7, 0.6], "mass": 0.73, "length": 0.16, "moa": 8.0, "zeros": [25], "zero": 25, "model": "pistol_small", "report": "pistol_east", "parts": "pistol_east", "sound": 1.0
+    }
+  },
+  "grenades": {
+    "frag": {"name": "Hand grenade", "fuse": 4.5, "lethal": 4.0, "reach": 15.0},
+    "smoke": {"name": "Smoke grenade", "fuse": 2.0, "radius": 7.0, "lasts": 55.0}
+  },
+  "kits": {
+    "rifleman": {"name": "Rifleman", "arm": "rifle", "frag": 2, "smoke": 1, "bandage": 3, "tourniquet": 1, "morphine": 1, "saline": 0, "load": 21.0},
+    "machine_gunner": {"name": "Machine gunner", "arm": "gun", "frag": 0, "smoke": 1, "bandage": 3, "tourniquet": 1, "morphine": 1, "saline": 0, "load": 29.0},
+    "marksman": {"name": "Marksman", "arm": "marksman", "frag": 1, "smoke": 1, "bandage": 3, "tourniquet": 1, "morphine": 1, "saline": 0, "load": 20.0},
+    "medic": {"name": "Medic", "arm": "rifle", "frag": 0, "smoke": 3, "bandage": 12, "tourniquet": 4, "morphine": 5, "saline": 4, "load": 23.0}
+  }
+}
