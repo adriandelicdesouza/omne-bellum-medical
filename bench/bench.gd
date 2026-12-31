@@ -19,11 +19,16 @@ var turn: float = 0.6
 var tilt: float = 0.45
 var away: float = 2.8
 var last: String = "Click on him to shoot."
+var medic: bool = false
+var paused: bool = false
+var speed: float = 1.0
 
 var _arms: Array = []
 var _organs := Node3D.new()
 var _marks := Node3D.new()
 var _text := Label.new()
+var _fallen: bool = false
+var _since: float = 0.0
 
 func _ready() -> void:
 	_arms = SmallArms.book()["arms"].keys()
@@ -80,7 +85,35 @@ func _joints() -> PackedVector3Array:
 	var at := HitBody.posture(man, false)
 	return HitBody.joints(man, at.x, at.y, 0.0)
 
+## Runs his body on by so many seconds.
+func advance(seconds: float) -> void:
+	var left := seconds
+	var treating := not casualty.action.is_empty()
+	while left > 0.0:
+		casualty.step(minf(0.1, left))
+		left -= 0.1
+	if treating and casualty.action.is_empty() and not casualty.dead:
+		last = "Done."
+		_refresh()
+	if casualty.condition() >= MedCasualty.DOWN and not _fallen:
+		_fallen = true
+		man.stance = 0.0
+		for c in _marks.get_children(): # they were placed on him as he stood
+			c.visible = false
+		_refresh()
+
+func treat(what: String) -> void:
+	var why := casualty.treat(what, medic)
+	last = why if not why.is_empty() else "%s..." % {"bandage": "Bandaging", "tourniquet": "Tying a tourniquet", "pack": "Packing the wound"}[what]
+	_refresh()
+
 func _process(delta: float) -> void:
+	if not paused:
+		advance(delta * speed)
+	_since += delta
+	if _since > 0.2:
+		_since = 0.0
+		_write()
 	view.update_pose(delta, true)
 	var joints := _joints()
 	var middle := joints[HitBody.CHEST].lerp(joints[HitBody.HIPS], 0.5)
@@ -110,6 +143,7 @@ func shoot(from: Vector3, dir: Vector3) -> void:
 
 func clear() -> void:
 	casualty.clear()
+	_fallen = false
 	for c in _marks.get_children():
 		c.queue_free()
 	last = "Cleared."
@@ -177,11 +211,21 @@ func _refresh() -> void:
 		if c.has_meta("track"):
 			c.visible = inside_view
 		(c as MeshInstance3D).material_override.no_depth_test = inside_view
+	_write()
+
+func _write() -> void:
 	var arm: String = SmallArms.arm(_arms[arm_index])["name"]
+	var condition: String = ["Fit", "Hurt", "Down", "Dead"][casualty.condition()]
 	var lines: PackedStringArray = [
-		"%s at %d m" % [arm, roundi(RANGES[range_index])], last, ""]
+		"%s at %d m" % [arm, roundi(RANGES[range_index])], last, "",
+		"%s    blood %d%%    losing %.1f%% a second    pain %d    shock %.1f" % [condition, roundi(casualty.blood * 100.0), casualty.bleeding() * 100.0, roundi(casualty.pain * 100.0), casualty.shock],
+		"Realism: %s    Treating as: %s    Time: %s" % [["basic", "standard", "elaborate"][casualty.level], "medic" if medic else "rifleman", "stopped" if paused else "x%d" % roundi(speed)]]
+	if not casualty.action.is_empty():
+		lines.append("Treatment: %.0f s to go" % ceilf(float(casualty.action["left"])))
+	lines.append("")
 	lines.append_array(casualty.describe(BodyModel.WORDS))
 	lines.append_array(["", "Left click: shoot   Right drag: walk round him   Wheel: nearer, further",
+		"B: bandage   T: tourniquet   K: pack   M: medic   L: realism   Space: stop time   F: faster",
 		"W: weapon   D: distance   X: inside view   1 2 3: standing, kneeling, lying   C: clear"])
 	_text.text = "\n".join(lines)
 
@@ -203,4 +247,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_D: range_index = (range_index + 1) % RANGES.size()
 			KEY_X: inside_view = not inside_view
 			KEY_C: clear()
+			KEY_B: treat("bandage")
+			KEY_T: treat("tourniquet")
+			KEY_K: treat("pack")
+			KEY_M: medic = not medic
+			KEY_L: casualty.level = (casualty.level + 1) % 3
+			KEY_SPACE: paused = not paused
+			KEY_F: speed = 1.0 if speed >= 8.0 else speed * 2.0
 		_refresh()

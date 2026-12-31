@@ -11,7 +11,7 @@ there is, and what the man is worth afterwards. The same wound matters in the fi
 country war.
 
 **Not in this spec:** illness, infection, food, sleep, stress and skills. Those belong to the planned "self" system.
-No surgery minigame in the fight itself (the aid post has procedures, see 6.2).
+No surgery in the fight itself. Damage is repaired behind the line, by hand (see 6.3).
 
 **Reference.** [Trauma Lab](https://traumalab.itch.io/trauma-lab) sets the level of detail: wounds tracked through skin,
 muscle, bone and organs, brain injury and posturing, drugs, surgical tools, a look inside the body. We take the depth of
@@ -101,6 +101,9 @@ The kind is read from what `BodyModel.through` already reports. No new hit detec
 | Spine | `spine` | Cannot walk | Nothing. Hospital, then discharged | Hospital |
 
 Blast fragments and falls use `Rifleman.hurt`, which already makes a wound without a path.
+
+At the elaborate level a bandage does nothing for a neck, groin or trunk artery. Below it, where there is no packing,
+a bandage closes them.
 
 ### 4.4 Numbers
 
@@ -195,8 +198,29 @@ of the battle and survives it, unless an internal bleed or breath kills him befo
 ### 6.2 Aid post and hospital
 
 At the aid post a medic can repair what the field cannot: tie off an artery, stitch, give whole blood. At the field
-hospital surgery ends internal bleeding and sets bones. These are timed procedures with tools and supplies, watched
-close up, and the outcome depends on the man's state on arrival. They are not a puzzle minigame.
+hospital surgery ends internal bleeding and sets bones. Both do it as in 6.3, and the outcome depends on the man's
+state on arrival.
+
+### 6.3 Repairing damage
+
+Field care stops damage. Repair undoes it, step by step, on the casualty's own body in the inside view. Each step
+needs a tool and takes time while he goes on bleeding, so the order matters.
+
+| Damage | Steps | Where | Done badly or late |
+|---|---|---|---|
+| Bullet or fragment left in | Open, find it, draw it out, clean, close | Aid post | Infection later, once the self system has illness |
+| Torn artery | Clamp above, tie off or suture, release and watch | Aid post (limbs), hospital (trunk) | Bleeds again; a limb starved too long is lost |
+| Holed lung | Drain, suture, re-inflate | Hospital | Breath stays short for good |
+| Liver or gut | Open the belly, pack, suture or cut out, close | Hospital | He dies of the internal bleed |
+| Broken bone | Set it, fix it, cast | Aid post (simple), hospital | Limps or aims badly for longer |
+| Bleed in the skull | Open the skull, drain | Hospital | Brain damage that stays |
+| Wound in the flesh | Clean, stitch | Aid post | Opens again on exertion |
+
+- Instruments: scalpel, clamp, forceps, suture, drain, saw, plaster. Anaesthetic is needed, or shock climbs.
+- You do the steps yourself when you treat as a medic or surgeon; otherwise the computer does them, with a chance of
+  mistakes that falls with its skill.
+- **Never repaired:** the spinal cord, dead brain tissue, a lost limb.
+- Repair is followed by recovery days (section 7). It does not return a man to the fight at once.
 
 ## 7. After the battle
 
@@ -255,8 +279,9 @@ Each step runs and is tested on its own. Test expectations are worked out by han
 | M2 | Physiology: volume, pulse, pressure, breathing, airway, temperature, consciousness, organs, drugs | Blood loss, chest wound and choking each play out as worked by hand |
 | M3 | Signs on the body and the inside view, in the game's look | A tester names what is wrong from the body alone |
 | M4 | The game takes the addon in: fight, player keys, AI triage | Existing game tests pass; a medic reaches the most urgent man first |
-| M5 | Drag, carry, stretcher, aid post, hospital procedures | A man dragged in and treated survives |
-| M6 | After battle: recovery, discharge, death, supplies, computer-resolved outcomes | An old save loads; simulated wars still reach an ending |
+| M5 | Drag, carry, stretcher, aid post | A man dragged in and treated survives |
+| M6 | Surgery (6.3): instruments and steps on the bench, then at aid post and hospital | A torn thigh artery can be clamped and sutured, and he keeps the leg |
+| M7 | After battle: recovery, discharge, death, supplies, computer-resolved outcomes | An old save loads; simulated wars still reach an ending |
 
 `medical_model.gd` stays as it is for the older game.
 

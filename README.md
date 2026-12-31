@@ -5,8 +5,8 @@ The design is in [SPEC.md](SPEC.md).
 
 ## Where it stands
 
-Step **M0**: the project, the start of the addon and the test bench. You can shoot a casualty with any of the game's
-weapons and see which parts, bones, organs and vessels the bullet reached. Nobody bleeds or is treated yet (M1).
+Steps **M0** and **M1**: the test bench, wound kinds, blood loss, death, the three realism levels, and bandage,
+tourniquet and packing. Breath, drugs, pulse and pressure are M2. The game does not use the addon yet (M4).
 
 ## Run it
 
@@ -19,6 +19,9 @@ Open the folder in Godot 4.8 and press F5.
 | `W`, `D` | Weapon, distance of the gun |
 | `X` | Inside view: organs, what was struck, the bullet's track |
 | `1` `2` `3` | Standing, kneeling, lying |
+| `B`, `T`, `K` | Bandage, tourniquet, pack |
+| `M`, `L` | Treat as a medic or a rifleman; realism level |
+| `Space`, `F` | Stop time; run it faster |
 | `C` | Clears his wounds |
 
 Tests: `godot --headless --import`, then `godot --headless -s tests/run_tests.gd`.
