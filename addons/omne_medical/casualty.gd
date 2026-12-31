@@ -17,6 +17,7 @@ const FAINT_BLOOD: float = 0.60
 const BLEED: Dictionary = {"head": 0.0006, "torso": 0.0009, "arm": 0.0004, "leg": 0.0006}
 const ARTERY: Dictionary = {"neck": 0.0060, "groin": 0.0040, "upper_torso": 0.0110, "lower_torso": 0.0080,
 	"thigh": 0.0028, "shin": 0.0010, "upper_arm": 0.0012, "forearm": 0.0006}
+const TOURNIQUET_MMHG: float = 250.0 ## assumption: what a tied strap presses with.
 const CLOTS_BELOW: float = 0.0012 ## A flow slower than this can clot by itself.
 const CLOT_SEC: float = 300.0 ## assumption: how long a small wound takes to stop; half as long under a dressing.
 const PART_BLEEDS: Dictionary = {"neck": 1.8, "lower_torso": 1.1, "groin": 1.3, "thigh_l": 1.2, "thigh_r": 1.2,
@@ -213,10 +214,12 @@ static func vessel(w: Dictionary) -> String:
 ## resting man's pressure; what is pressing on it and the pressure behind it set what comes out.
 func flow(w: Dictionary) -> float:
 	var k := kind(w)
-	if w["clamped"] or repaired(w) or (w["tied"] and zone(w["part"]) in ["arm", "leg"]): # a tight strap shuts the artery
+	if w["clamped"] or repaired(w):
 		return 0.0
 	var rate: float = float(w["bleed"]) * (1.0 - float(w.get("clot", 0.0)))
 	var outside := 0.0 # mmHg pressing on the opening
+	if w["tied"] and zone(w["part"]) in ["arm", "leg"]: # a strap pulled far above his pressure shuts everything under it
+		return rate * body.push(vessel(w), TOURNIQUET_MMHG)
 	if w["packed"]:
 		if k != Kind.TRUNK_ARTERY:
 			return 0.0

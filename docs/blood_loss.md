@@ -1,6 +1,7 @@
 # Blood loss
 
-How fast he bleeds in version 0.4, and which numbers have a source.
+How fast he bleeds in version 0.4, and which numbers have a source. **Version 0.5 replaces the model described
+here with a simulated circulation: see [physiology.md](physiology.md).** The sources below still apply.
 
 ## What it does
 

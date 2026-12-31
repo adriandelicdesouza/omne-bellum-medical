@@ -365,7 +365,7 @@ func _hold_lie(wave: float) -> void:
 		var flex := want[L_FLEX + at]
 		want[L_FLEX + at] = minf(flex * 0.15, 10.0)
 		want[L_ABD + at] = clampf(want[L_ABD + at] + flex * 0.2, -5.0, 32.0)
-		want[L_KNEE + at] = minf(want[L_KNEE + at], 105.0)
+		want[L_KNEE + at] = minf(want[L_KNEE + at] * (0.25 if doing == "rest" else 1.0), 105.0) # spent, his shins lie down
 	if doing == "prop": # up on his forearms
 		want[SPINE_F] = -22.0
 		want[NECK_F] = -32.0

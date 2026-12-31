@@ -475,7 +475,7 @@ func _muscles(dt: float, sore: Dictionary) -> void:
 		limbs = 0.9
 		core = 0.9
 	elif awake and m.doing != "limp":
-		limbs = force * (0.30 + 0.55 * m.effort)
+		limbs = force * (0.22 if m.doing == "rest" else 0.30 + 0.55 * m.effort) # resting, he lets go
 		core = force * 0.6
 	_tone(limbs, core)
 	phys.balance = {}
