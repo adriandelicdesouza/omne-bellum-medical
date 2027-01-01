@@ -2,7 +2,8 @@ class_name PhysBody
 extends Node3D
 ## His body as physics: thirteen rigid parts with real weight, held together at joints that stop where a
 ## man's do, lying on ground that stops them, and moved only by his muscles, which are torques towards the
-## angle he wants. Nothing here sets a position. Godot's Jolt engine is used: its joints and contacts are
+## angle he wants. Nothing here sets a position, and no force acts on him but his muscles, his weight, what he
+## touches and what strikes him. Godot's Jolt engine is used: its joints and contacts are
 ## solved together, so a limb that is stopped stays stopped from one step to the next.
 ##
 ## Rest ("neutral") is standing, arms hanging, facing -Z. A joint's angles are measured from there.
@@ -36,10 +37,10 @@ const SOLID: Dictionary = {
 	"farm_r": [[Vector3(0.197, 1.135, 0.004), Vector3(0.213, 0.91, 0.001), 0.04], [Vector3(0.216, 0.87, 0.0), Vector3(0.220, 0.81, 0.0), 0.028]],
 	"thigh_l": [[Vector3(-0.078, 0.93, 0.0), Vector3(-0.096, 0.59, -0.006), 0.075]],
 	"shin_l": [[Vector3(-0.098, 0.53, -0.006), Vector3(-0.108, 0.15, 0.0), 0.053]],
-	"foot_l": [[Vector3(-0.109, 0.048, 0.045), Vector3(-0.109, 0.042, -0.13), 0.042]],
+	"foot_l": [[Vector3(-0.129, 0.034, 0.045), Vector3(-0.129, 0.034, -0.13), 0.032], [Vector3(-0.089, 0.034, 0.045), Vector3(-0.089, 0.034, -0.13), 0.032]],
 	"thigh_r": [[Vector3(0.067, 0.93, -0.001), Vector3(0.084, 0.59, -0.004), 0.075]],
 	"shin_r": [[Vector3(0.087, 0.53, -0.004), Vector3(0.096, 0.15, 0.001), 0.053]],
-	"foot_r": [[Vector3(0.097, 0.048, 0.047), Vector3(0.097, 0.042, -0.128), 0.042]],
+	"foot_r": [[Vector3(0.117, 0.034, 0.047), Vector3(0.117, 0.034, -0.128), 0.032], [Vector3(0.077, 0.034, 0.047), Vector3(0.077, 0.034, -0.128), 0.032]],
 }
 ## Parts that lie against each other at rest without a joint between them.
 const BESIDE: Array = [["thigh_l", "thigh_r"], ["uarm_l", "hips"], ["uarm_r", "hips"], ["head", "uarm_l"], ["head", "uarm_r"]]
@@ -62,7 +63,7 @@ const FASTEST: float = 7.0 ## The fastest a joint is driven, radians a second.
 const HARD: float = 9.0 ## QUICK for a ligament at the end of a range,
 const TIGHTENS: float = 0.10 ## Radians past the range by which a ligament is fully tight.
 const LIGAMENT: float = 2.5 ## and how many times the muscle's strength it resists with.
-const SHOULDER_HOLD: float = 90.0 ## Newton metres for each radian past the range.
+const SHOULDER_HOLD: float = 200.0 ## Newton metres for each radian past the range.
 const HINGES: Array[String] = ["farm_l", "farm_r", "shin_l", "shin_r"]
 ## What flesh alone resists when the muscle is not working, newton metres.
 const SLACK: Dictionary = {"chest": 8.0, "head": 1.5, "uarm_l": 1.0, "uarm_r": 1.0, "farm_l": 0.6, "farm_r": 0.6,
@@ -72,6 +73,7 @@ var body: Dictionary = {} ## name -> RigidBody3D, its origin at its joint.
 var want: Dictionary = {} ## name -> Quaternion, the joint's wanted turn from rest.
 var tone: Dictionary = {} ## name -> 0 to 1, how hard that muscle works.
 var _rest: Dictionary = {} ## name -> Transform3D of the body at rest.
+var _heart: Dictionary = {} ## name -> the middle of that part, from its joint.
 var _joints: Dictionary = {} ## name -> the joint that hangs it from its parent.
 
 static func rest_of(name: String) -> Vector3:
@@ -85,10 +87,10 @@ static func beyond(name: String) -> Array:
 			out.append_array(beyond(other))
 	return out
 
-var _floor: float = 0.0
+var floor_y: float = 0.0
 
-func build(floor_y: float) -> void:
-	_floor = floor_y
+func build(ground_y: float) -> void:
+	floor_y = ground_y
 	var ground := StaticBody3D.new()
 	var plane := CollisionShape3D.new()
 	var boundary := WorldBoundaryShape3D.new()
@@ -112,7 +114,9 @@ func build(floor_y: float) -> void:
 		mass += part.mass
 		_rest[name] = Transform3D(Basis.IDENTITY, rest_of(name))
 		part.transform = _rest[name]
+		var heart := Vector3.ZERO
 		for c in SOLID[name]:
+			heart += (c[0] + c[1]) * 0.5 / SOLID[name].size()
 			var from: Vector3 = c[0] - rest_of(name)
 			var to: Vector3 = c[1] - rest_of(name)
 			var shape := CollisionShape3D.new()
@@ -124,6 +128,7 @@ func build(floor_y: float) -> void:
 			var side := up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
 			shape.transform = Transform3D(Basis(side, up, side.cross(up)), (from + to) * 0.5)
 			part.add_child(shape)
+		_heart[name] = heart - rest_of(name)
 		add_child(part)
 		body[name] = part
 		want[name] = Quaternion.IDENTITY
@@ -182,12 +187,34 @@ func point(name: String, rest_point: Vector3) -> Vector3:
 
 ## The joint's turn from rest, in its parent's frame.
 func turn_of(name: String) -> Quaternion:
+	if _turns.has(name):
+		return _turns[name]
 	var parent: RigidBody3D = body[PARTS[name][0]]
 	var child: RigidBody3D = body[name]
 	return (parent.global_basis.inverse() * child.global_basis).orthonormalized().get_rotation_quaternion()
 
+## How fast the joint is turning, in its parent's frame, radians a second.
+func spin_of(name: String) -> Vector3:
+	var parent: RigidBody3D = body[PARTS[name][0]]
+	return parent.global_basis.orthonormalized().transposed() * ((body[name] as RigidBody3D).angular_velocity - parent.angular_velocity)
+
+## The middle of his weight, in the world.
+func middle() -> Vector3:
+	var sum := Vector3.ZERO
+	for name in body:
+		sum += (body[name] as RigidBody3D).global_transform * (_heart[name] as Vector3) * float(PARTS[name][2])
+	return sum / mass
+
+## How fast the middle of his weight is moving.
+func drift() -> Vector3:
+	var sum := Vector3.ZERO
+	for name in body:
+		var part: RigidBody3D = body[name]
+		sum += (part.linear_velocity + part.angular_velocity.cross(part.global_basis * (_heart[name] as Vector3))) * float(PARTS[name][2])
+	return sum / mass
+
 func _physics_process(dt: float) -> void:
-	var slack: bool = balance.is_empty() and tone.values().all(func(t: float) -> bool: return t <= 0.0)
+	var slack: bool = tone.values().all(func(t: float) -> bool: return t <= 0.0)
 	_quiet = _quiet + dt if slack and speed() < STICKS_BELOW else 0.0
 	if _quiet > STICKS_AFTER:
 		if not settled:
@@ -195,8 +222,11 @@ func _physics_process(dt: float) -> void:
 		return
 	if settled:
 		disturb()
+	if mover.is_valid():
+		if _ticks % MotorNet.EVERY == 0:
+			mover.call()
+		_ticks += 1
 	drive()
-	_assist()
 
 const STICKS_BELOW: float = 0.12 ## assumption: metres a second under which a slack body sticks where it lies,
 const STICKS_AFTER: float = 0.7 ## once it has been that slow for this long.
@@ -219,80 +249,49 @@ func disturb() -> void:
 		(part as RigidBody3D).can_sleep = false
 		(part as RigidBody3D).sleeping = false
 
-## Balance, which torques at the joints alone cannot give a body this simple: a force that carries his hips
-## toward a height and a turning force that brings his trunk toward an attitude, both only while something of
-## him is on the ground and never more than `strength` of a whole man's. Empty when he is not trying.
-## {height, at (x, z), attitude (Basis or null), strength 0-1, roll (axis and size, or zero)}
-var balance: Dictionary = {}
 var mass: float = 0.0
-
-func grounded(floor_y: float) -> bool:
-	for name in ["foot_l", "foot_r", "shin_l", "shin_r", "farm_l", "farm_r", "hips", "chest", "thigh_l", "thigh_r"]:
-		var part: RigidBody3D = body[name]
-		for child in part.get_children():
-			var shape := child as CollisionShape3D
-			if shape == null:
-				continue
-			var capsule := shape.shape as CapsuleShape3D
-			var half := capsule.height * 0.5 - capsule.radius
-			var place := part.global_transform * shape.transform
-			if minf((place * Vector3(0, half, 0)).y, (place * Vector3(0, -half, 0)).y) < floor_y + capsule.radius + 0.04:
-				return true
-	return false
-
-func _assist() -> void:
-	if balance.is_empty() or not grounded(_floor):
-		return
-	var strength: float = balance["strength"]
-	var hips: RigidBody3D = body["hips"]
-	var chest: RigidBody3D = body["chest"]
-	if balance.has("height"):
-		var want_y: float = _floor + float(balance["height"])
-		var push_y := mass * clampf(9.8 + (want_y - hips.global_position.y) * 25.0 - hips.linear_velocity.y * 14.0, 0.0, 9.8 * 1.25)
-		var to: Vector2 = balance["at"]
-		var side := Vector2(to.x - hips.global_position.x, to.y - hips.global_position.z) * 25.0 - Vector2(hips.linear_velocity.x, hips.linear_velocity.z) * 8.0
-		side = side.limit_length(4.0) * mass
-		var force := Vector3(side.x, push_y, side.y) * clampf(strength * 1.35, 0.0, 1.0)
-		hips.apply_central_force(force * 0.6)
-		chest.apply_central_force(force * 0.4)
-	if balance.has("attitude"):
-		for part in [hips, chest]:
-			var error := (balance["attitude"] as Basis).get_rotation_quaternion() * (part as RigidBody3D).global_basis.orthonormalized().get_rotation_quaternion().inverse()
-			if error.w < 0.0:
-				error = -error
-			var axis := Vector3(error.x, error.y, error.z)
-			var turn := axis.normalized() * 2.0 * atan2(axis.length(), error.w) if axis.length() > 0.0001 else Vector3.ZERO
-			(part as RigidBody3D).apply_torque((turn * 320.0 - (part as RigidBody3D).angular_velocity * 45.0).limit_length(260.0 * strength))
-	if balance.has("roll"):
-		hips.apply_torque((balance["roll"] as Vector3) * strength)
-		chest.apply_torque((balance["roll"] as Vector3) * strength)
+var mover: Callable ## Asked every MotorNet.EVERY steps what the muscles should do, while one is set.
+var _ticks: int = 0
 
 ## Muscles and ligaments, once a physics step. Each joint's motor is told how fast to turn toward the wanted
 ## angle and how hard it may push to do it: its muscle's strength times how hard that muscle is working. The
 ## engine solves this with the contacts, so a limb that meets something presses on it and stays. Past the end
 ## of a range the ligament takes over, far stronger than any muscle.
 func drive() -> void:
+	var bases := {}
+	for name in body:
+		bases[name] = (body[name] as RigidBody3D).global_basis.orthonormalized()
+	_turns.clear()
 	for name in _joints:
+		_turns[name] = ((bases[PARTS[name][0]] as Basis).transposed() * (bases[name] as Basis)).get_rotation_quaternion()
+	for name: String in _joints:
 		var work: float = tone[name]
-		var error := (want[name] as Quaternion) * turn_of(name).inverse()
+		var error := (want[name] as Quaternion) * (_turns[name] as Quaternion).inverse()
 		if error.w < 0.0:
 			error = -error
 		var axis := Vector3(error.x, error.y, error.z)
-		var angle := 2.0 * atan2(axis.length(), error.w)
-		var turn := axis.normalized() * angle if axis.length() > 0.0001 else Vector3.ZERO
-		var rate := (turn * QUICK).limit_length(FASTEST) * minf(1.0, work * 4.0)
+		var size := axis.length()
+		var turn := axis * (2.0 * atan2(size, error.w) / size) if size > 0.0001 else Vector3.ZERO
+		var rate := (turn * quick).limit_length(fastest) * minf(1.0, work * 4.0)
 		var force := maxf(float(SLACK[name]), float(STRONG[name]) * work)
 		var stop := _ligament(name)
 		if stop != Vector3.ZERO:
 			rate = (stop * HARD).limit_length(FASTEST)
-			if name.begins_with("uarm"): # the shoulder has muscle and bone behind it as well
-				var parent: RigidBody3D = body[PARTS[name][0]]
-				var spring := parent.global_basis.orthonormalized() * stop * SHOULDER_HOLD
+			var arm := name.begins_with("uarm")
+			if arm: # the shoulder has muscle and bone behind it as well
+				var spring := (bases["chest"] as Basis) * stop * SHOULDER_HOLD
 				(body[name] as RigidBody3D).apply_torque(spring)
-				parent.apply_torque(-spring)
+				(body["chest"] as RigidBody3D).apply_torque(-spring)
 			# it tightens over the first few degrees: a stop that came on all at once would chatter
-			force = lerpf(force, float(STRONG[name]) * LIGAMENT * (2.0 if name.begins_with("uarm") else 1.0), clampf(stop.length() / TIGHTENS, 0.0, 1.0))
+			force = lerpf(force, float(STRONG[name]) * LIGAMENT * (2.0 if arm else 1.0), clampf(stop.length() / TIGHTENS, 0.0, 1.0))
 		_motor(name, rate, force)
+	_turns.clear()
+
+var fastest: float = FASTEST
+var quick: float = QUICK ## Faster while he moves with a purpose (MotorNet).
+var _turns: Dictionary = {} ## turn_of() for every joint, while drive() works.
+const SPEED_OF: Array[StringName] = [&"angular_motor_x/target_velocity", &"angular_motor_y/target_velocity", &"angular_motor_z/target_velocity"]
+const LIMIT_OF: Array[StringName] = [&"angular_drive_x/torque_limit", &"angular_drive_y/torque_limit", &"angular_drive_z/torque_limit"]
 
 ## Tells a joint's motor how fast to turn (radians a second, in the parent's frame) and how hard it may push.
 func _motor(name: String, rate: Vector3, force: float) -> void:
@@ -303,10 +302,28 @@ func _motor(name: String, rate: Vector3, force: float) -> void:
 		return
 	var ball: Generic6DOFJoint3D = _joints[name]
 	rate = turn_of(name).inverse() * rate # the engine takes a motor's speed in the turned part's own frame
+	var same: bool = _pushing.get(name, -1.0) == force
+	_pushing[name] = force
 	for i in 3:
-		var letter: String = ["x", "y", "z"][i]
-		ball.set("angular_motor_%s/target_velocity" % letter, -rate[i])
-		ball.set("angular_drive_%s/torque_limit" % letter, force)
+		ball.set(SPEED_OF[i], -rate[i])
+		if not same:
+			ball.set(LIMIT_OF[i], force)
+
+var _pushing: Dictionary = {} ## The force each ball joint was last given.
+
+## The nearest turn to `q` that a shoulder can take, a few degrees inside its range, with the elbow bent by
+## `elbow`: nobody means to put his arm where it does not go.
+static func shoulder_within(q: Quaternion, elbow: Quaternion, side: float) -> Quaternion:
+	var a := PainMotion.shoulder_angles(q * Vector3.DOWN, q * (elbow * Vector3.DOWN), side)
+	var most := PainMotion.shoulder_most(a[1]) - 4.0
+	if a[0] > most:
+		q = Quaternion.IDENTITY.slerp(q, most / a[0])
+		a = PainMotion.shoulder_angles(q * Vector3.DOWN, q * (elbow * Vector3.DOWN), side)
+	if not is_nan(a[2]):
+		var past: float = a[2] - clampf(a[2], -PainMotion.TURN_IN + 6.0, PainMotion.TURN_OUT - 6.0)
+		if past != 0.0:
+			q = Quaternion((q * Vector3.DOWN).normalized(), deg_to_rad(past) * side) * q
+	return q.normalized()
 
 ## Which way, in the parent's frame and by how much (radians), the joint is past its range.
 func _ligament(name: String) -> Vector3:

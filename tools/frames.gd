@@ -12,7 +12,7 @@ const CASES: Dictionary = {
 	"head": {"part": "head", "organs": [], "bone": false, "cut": false},
 	"dying": {"part": "thigh_r", "organs": [], "bone": false, "cut": true, "every": 14.0},
 	"face": {"part": "lower_torso", "organs": ["gut"], "bone": false, "cut": false, "every": 2.0, "lie": "front"},
-	"rise": {"part": "forearm_r", "organs": [], "bone": false, "cut": false, "every": 1.0, "from": 8.0, "calm": true},
+	"rise": {"part": "forearm_r", "organs": [], "bone": false, "cut": false, "every": 0.6, "rises": true, "calm": true},
 }
 const VIEWS: Array = [[0.0, 0.35], [1.55, 0.12], [0.3, 1.45]] ## [turn, tilt]: front, side, above
 const CELL := Vector2i(400, 300)
@@ -50,6 +50,8 @@ func _initialize() -> void:
 	var rows := 12
 	var sheet := Image.create(CELL.x * 3, CELL.y * rows, false, Image.FORMAT_RGB8)
 	var clock := 0.0
+	if spec.get("rises", false): # until he stirs
+		from = 1000.0
 	for row in range(rows):
 		while clock < from + (row + 1) * every:
 			var dt := 1.0 / 120.0
@@ -65,6 +67,8 @@ func _initialize() -> void:
 			view.live(dt)
 			bench._place_inside() # the helmet goes with his head
 			clock += dt
+			if from == 1000.0 and (view.will.trying or clock > 90.0):
+				from = clock + 0.2
 		for v in range(3):
 			var middle := view.joint(SoldierView.CHEST).lerp(view.joint(SoldierView.HIPS), 0.6)
 			front = bench.man.ahead().rotated(Vector3.UP, VIEWS[v][0])
@@ -76,7 +80,9 @@ func _initialize() -> void:
 			shot.convert(Image.FORMAT_RGB8)
 			shot.resize(CELL.x, CELL.y)
 			sheet.blit_rect(shot, Rect2i(Vector2i.ZERO, CELL), Vector2i(v * CELL.x, row * CELL.y))
-		var doing := ("getting up: " + view.rising) if view.rising != "" else ("on his feet" if view.phys == null else view.motion.doing)
+		var doing: String = view.motion.doing if view.will.words() == "" else view.will.words()
+		if view.on_feet:
+			doing = "on his feet"
 		print("%5.1f s  %s  blood %.2f" % [clock, doing, casualty.blood])
 	sheet.save_png("%s/%s.png" % [dir, which])
 	quit()

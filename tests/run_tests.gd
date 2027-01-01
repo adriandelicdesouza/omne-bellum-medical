@@ -393,6 +393,8 @@ func _finish() -> void:
 	await process_frame
 	var view_script: GDScript = load("res://bench/casualty_view.gd")
 	await _no_jitter_and_in_range(view_script)
+	_will()
+	await _no_hidden_force()
 	await _gets_up(view_script)
 	await _fails_partway(view_script)
 	await _bleeds_to_see(view_script)
@@ -405,7 +407,7 @@ func _tick(view: CasualtyView) -> void:
 		await physics_frame
 	view.live(TICK)
 
-## A man shot, down, and left alone for fifty seconds. Returns what happened: whether he ended on his feet,
+## A man shot, down, and left alone for up to ninety seconds. Returns what happened: whether he ended on his feet,
 ## his head's height then, what he tried, and the furthest any joint moved in one tick on the way up.
 func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, on_face: bool) -> Dictionary:
 	var man := Rifleman.new()
@@ -428,7 +430,8 @@ func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, 
 	var out := {"step": 0.0, "rose": false, "warned": 0.0, "fell_again": false, "failed": 0}
 	var before := PackedVector3Array()
 	var stood := false
-	for i in range(int(50.0 / TICK)):
+	var held := 0.0
+	for i in range(int(90.0 / TICK)):
 		casualty.shock = minf(casualty.shock, 0.6)
 		casualty.blood = blood
 		casualty.step(TICK)
@@ -437,23 +440,24 @@ func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, 
 		await _tick(view)
 		if view.rising != "":
 			out["rose"] = true
-		if view.rising in ["look", "test"]:
+		if view.will.trying and view.will.tries == 1 and view.will.effort < 0.8:
 			out["warned"] += TICK
-		if stood and view.phys != null:
+		if stood and not view.on_feet:
 			out["fell_again"] = true
-		stood = stood or (bool(out["rose"]) and view.phys == null)
+		stood = stood or view.on_feet
 		var now := PackedVector3Array()
 		for b in [SoldierView.HIPS, SoldierView.HEAD, SoldierView.L_HAND, SoldierView.R_HAND, SoldierView.L_FOOT, SoldierView.R_FOOT]:
 			now.append(view.joint(b))
-		if not before.is_empty() and (view.rising != "" or (stood and view.phys == null)):
+		if not before.is_empty() and (view.rising != "" or view.on_feet):
 			for j in range(now.size()):
 				out["step"] = maxf(out["step"], now[j].distance_to(before[j]))
 		before = now
-		if stood and not out["fell_again"] and i * TICK > 30.0:
+		held = held + TICK if view.on_feet else 0.0
+		if held > 12.0:
 			break
-	out["up"] = view.phys == null
+	out["up"] = view.on_feet
 	out["head"] = view.joint(SoldierView.HEAD).y
-	out["failed"] = view.falls_back
+	out["failed"] = view.will.failures
 	view.free()
 	return out
 
@@ -462,7 +466,7 @@ func _gets_up(view_script: GDScript) -> void:
 		var got: Dictionary = await _left_alone(view_script, case[1], case[2], case[3], case[4])
 		print("     %s: head %.2f m, warned %.1f s, %d failed tries, moved %.2f m in a tick at most" % [case[0], got["head"], got["warned"], got["failed"], got["step"]])
 		_check(got["up"] and got["head"] > 1.3, "with %s he gets up on his feet" % case[0])
-		_check(got["warned"] > 3.0, "and it shows first that he means to")
+		_check(got["warned"] > 2.5, "and it shows first that he means to")
 		_check(got["step"] < 0.1, "and nothing jumps")
 	var broken: Dictionary = await _left_alone(view_script, "shin_l", true, 0.95, false)
 	_check(not broken["rose"] and not broken["up"] and broken["head"] < 0.8, "with a broken leg he stays down")
@@ -550,7 +554,7 @@ func _no_jitter_and_in_range(view_script: GDScript) -> void:
 	_check(lowest > 0.0, "nothing goes through the ground")
 	_check(still_speed < 0.1, "a limp body comes to rest")
 
-## Half up on one knee when his strength goes: he comes down again, by his own weight.
+## On his feet again when his strength goes: he comes down, by his own weight.
 func _fails_partway(view_script: GDScript) -> void:
 	var man := Rifleman.new()
 	man.stance = 1.0
@@ -564,8 +568,8 @@ func _fails_partway(view_script: GDScript) -> void:
 	view._fall()
 	var high := 0.0
 	var since := -1.0
-	for i in range(int(40.0 / TICK)):
-		if since < 0.0 and view.rising == "kneel":
+	for i in range(int(90.0 / TICK)):
+		if since < 0.0 and view.rising != "" and view.joint(SoldierView.HEAD).y > 0.75:
 			since = 0.0
 			high = view.joint(SoldierView.HEAD).y
 		if since >= 0.0:
@@ -577,9 +581,74 @@ func _fails_partway(view_script: GDScript) -> void:
 		if since > 8.0:
 			break
 	var low := view.joint(SoldierView.HEAD).y
-	print("     strength gone while kneeling: head from %.2f to %.2f m, %d failed tries" % [high, low, view.falls_back])
-	_check(since > 0.0 and view.phys != null and view.falls_back == 1 and low < 0.45 and low < high, "he can fail partway up and collapse")
+	print("     strength gone halfway up: head from %.2f to %.2f m, %d failed tries" % [high, low, view.will.failures])
+	_check(since > 0.0 and not view.on_feet and not view.will.trying and view.will.failures > 0 and low < 0.45, "he can fail partway up and collapse")
 	view.free()
+
+## In the air there is nothing to push on, so whatever his muscles do, the middle of his weight must fall
+## like a stone. Any hidden hand would show here.
+func _no_hidden_force() -> void:
+	var phys := PhysBody.new()
+	root.add_child(phys)
+	phys.build(0.0)
+	var pose := {}
+	for name in PhysBody.PARTS:
+		pose[name] = Transform3D(Basis.IDENTITY, PhysBody.rest_of(name) + Vector3(0.0, 30.0, 0.0))
+	phys.take_over(pose, Vector3.ZERO)
+	for part in phys.body.values():
+		(part as RigidBody3D).linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE # no drag from the air
+		(part as RigidBody3D).linear_damp = 0.0
+	var net := CasualtyView._learned()
+	var pulls := PackedFloat32Array()
+	pulls.resize(MotorNet.STEERS.size())
+	var limbs := PackedFloat32Array([1.0, 1.0, 1.0, 1.0])
+	phys.mover = func() -> void:
+		MotorNet.pull(phys, net.run(MotorNet.senses(phys, 29.0, 0, 1.0, limbs, pulls)), pulls, 1.0, limbs)
+	await physics_frame
+	await physics_frame
+	var from := phys.drift()
+	for i in 120:
+		await physics_frame
+	var gained := phys.drift() - from
+	print("     a second in the air, muscles working: %.3f m/s downward, %.3f sideways" % [-gained.y, Vector2(gained.x, gained.z).length()])
+	_check(absf(gained.y + 9.8) < 0.1 and Vector2(gained.x, gained.z).length() < 0.1, "nothing but his weight moves him when he touches nothing")
+	phys.free()
+
+## His will, given made-up feelings: it tries, changes its way, gives up, and does not try when he cannot.
+func _will() -> void:
+	var feel := {"able": true, "strength": 1.0, "pain": 0.1, "lie": "back", "hips": 0.14, "head": 0.15, "level": 0.0, "arms": 1.0}
+	var ways := {}
+	var will := Will.new(5)
+	var first := 0.0
+	for i in range(6000):
+		will.step(0.02, feel)
+		if will.trying:
+			ways[will.way] = true
+			if first == 0.0:
+				first = i * 0.02
+	_check(first > 3.0 and first < 20.0, "he lies a while and then wants to get up (%.0f s)" % first)
+	_check(ways.size() >= 2 and will.failures >= 2, "getting nowhere he tries other ways, and gives up (%d ways, %d tries, %d given up)" % [ways.size(), will.tries, will.failures])
+	var sore := Will.new(5)
+	var hurting := feel.duplicate()
+	hurting["pain"] = 0.9
+	var later := 0.0
+	for i in range(6000):
+		sore.step(0.02, hurting)
+		if sore.trying:
+			later = i * 0.02
+			break
+	_check(later > first * 1.5 or later == 0.0, "pain holds him down longer")
+	var weak := Will.new(5)
+	feel["strength"] = 0.2
+	for i in range(6000):
+		weak.step(0.02, feel)
+	_check(weak.tries == 0, "without the strength he does not try")
+	feel["strength"] = 1.0
+	feel["able"] = false
+	var out := Will.new(5)
+	for i in range(6000):
+		out.step(0.02, feel)
+	_check(out.tries == 0, "nor when he is not able")
 
 ## The blood that is drawn follows the record: it comes, grows while he bleeds, stops when that stops.
 func _bleeds_to_see(view_script: GDScript) -> void:

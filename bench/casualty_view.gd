@@ -2,8 +2,9 @@ class_name CasualtyView
 extends SoldierView
 ## The game's soldier body, alive: he breathes, flinches from a hit, staggers, clutches the wound, doubles
 ## over. Once he goes down he is a physics body (PhysBody) and everything he does there, from bracing as he
-## falls to getting back up, is his muscles working on it: PainMotion and this say what he tries to do, his
-## strength says how hard, and the physics says what happens.
+## falls to getting back up, is his muscles working on it. PainMotion says what he does with his pain, Will
+## whether he tries to get up, MotorNet how; his strength says how hard, and the physics says what happens.
+## Once up he goes on being that body, and stands by keeping his balance.
 
 var man: Rifleman
 var casualty: MedCasualty
@@ -26,22 +27,16 @@ var _jerk_speed := Vector3.ZERO ## and how fast it is moving.
 var _clock: float = 0.0
 var _agony: float = 0.0 ## A burst of pain that fades: a cut, a slip, a tourniquet.
 var _bands: Array = [] ## [mesh, bone, where on the bone]
-const UP_AFTER: float = 8.0 ## assumption: how long a man lies before he tries to get up,
-const AGAIN_AFTER: float = 14.0 ## and after a try that failed.
-## The stages of getting up: [name, hips above the ground, trunk forward lean in degrees, seconds allowed]
-const STAGES: Array = [["look", 0.0, 0.0, 2.6], ["test", 0.16, 0.0, 1.4], ["gather", 0.45, 75.0, 5.0], ["kneel", 0.55, 20.0, 4.0], ["crouch", 0.86, 26.0, 3.5], ["stand", 1.02, 2.0, 3.5]]
 var may_rise: bool = true
-var rising: String = "" ## The stage he is at, "" when he is not trying.
-var falls_back: int = 0 ## Tries that failed, for the record and the tests.
-var _stage: int = 0
-var _rise_time: float = 0.0
-var _held: float = 0.0 ## How long this stage has been reached.
-var _wait: float = 0.0 ## Until he may try.
-var _on_face: bool = false
-var _rise_facing := Vector3.FORWARD
+var will: Will ## Whether he tries to get up, and how.
+var net: MotorNet ## What he knows of moving his own weight.
+var rising: String: ## What he is after while he tries to get up, "" when he is not trying.
+	get: return will.goal if will != null and will.trying else ""
+var on_feet: bool: ## Up by his own effort, and keeping himself there.
+	get: return will != null and will.up
+var _pulls := PackedFloat32Array()
+var _after: String = "" ## The goal the net is working at now, "" while PainMotion has his muscles.
 var _up_time: float = -1.0 ## Since he got up; below 0 while it does not count.
-var _blend: float = 0.0 ## From the last pose on the ground into standing,
-var _blend_from: Array[Transform3D] = [] ## which was this, in the world.
 var _unarmed: bool = false ## He fell and left his rifle.
 var _home: Array = [] ## [where he stood, which way], for the next man.
 var _body: Dictionary = {} ## Frame: what is drawn there (BodySkin). The game's own skin is hidden.
@@ -74,11 +69,9 @@ func renew() -> void:
 	rotation = Vector3(0.0, man.yaw, 0.0)
 	_drop_body()
 	motion = null
-	rising = ""
-	falls_back = 0
-	_wait = 0.0
+	will = null
+	_after = ""
 	_up_time = -1.0
-	_blend = 0.0
 	_unarmed = false
 	_dead_for = 0.0
 	_jerk = Vector3.ZERO
@@ -219,13 +212,6 @@ func live(delta: float) -> void:
 	if phys == null:
 		update_pose(delta, true)
 		_react(awake)
-		if _blend > 0.0:
-			_settle(delta)
-		if _up_time >= 0.0:
-			_up_time += delta
-			if _up_time > 4.0:
-				_up_time = -1.0
-				casualty.stood_up()
 	else:
 		_on_the_ground(delta, awake)
 	casualty.body.exertion = _effort()
@@ -239,8 +225,10 @@ func _effort() -> float:
 		return 0.0
 	if phys == null:
 		return 0.1 # standing
-	if rising != "":
-		return 0.45
+	if will.trying:
+		return 0.5 * will.effort
+	if will.up:
+		return 0.15
 	return 0.0 if motion == null else 0.25 * motion.effort
 
 ## How much it hurts just now.
@@ -357,15 +345,21 @@ func _fall() -> void:
 	var from := PackedFloat32Array()
 	from.resize(PainMotion.COUNT)
 	motion.start(from)
-	rising = ""
+	will = Will.new(seed_value)
+	net = _learned()
+	_after = ""
 	_fallen_for = 0.0
-	_wait = UP_AFTER
 	_up_time = -1.0
-	_blend = 0.0
 	_unarmed = true
 	for n in range(2):
 		_hand[n] = _at[L_HAND if n == 0 else R_HAND]
 		_hand_speed[n] = Vector3.ZERO
+
+static var _net: MotorNet
+static func _learned() -> MotorNet:
+	if _net == null:
+		_net = MotorNet.load_from("res://addons/omne_medical/data/motor_net.json")
+	return _net
 
 func _drop_body() -> void:
 	if phys != null:
@@ -428,29 +422,58 @@ func _on_the_ground(delta: float, awake: bool) -> void:
 	}
 	_fallen_for += delta
 	_dead_for = _dead_for + delta if casualty.dead else 0.0
-	_wait -= delta
-	if rising == "" and may_rise and awake and _wait <= 0.0 and _lying_still() and motion.doing != "turn" and MedVitals.can_stand(casualty):
-		_start_rising()
+	var lie := _lying()
+	var floor_y := _floor_y()
+	if may_rise and _fallen_for > 2.0:
+		var arms := _limbs()
+		will.step(delta, {"able": awake and MedVitals.can_stand(casualty), "strength": strength(), "pain": _pain(), "lie": lie,
+			"hips": _at[HIPS].y - floor_y, "head": _at[HEAD].y - floor_y, "level": (_turned[CHEST] * Vector3.UP).y, "arms": minf(arms[0], arms[1])})
+	_up_time = _up_time + delta if will.up else 0.0
+	if _up_time > 4.0:
+		casualty.stood_up()
+	_after = will.goal if will.trying or will.up else ""
 	var left := delta
 	while left > 0.0: # small steps, or the springs run away
 		var dt := minf(1.0 / 60.0, left)
 		left -= dt
-		if rising != "":
-			if not awake or not MedVitals.can_stand(casualty):
-				_give_up()
+		if motion.doing != "turn":
+			motion.lie = lie
+		motion.step(dt, _feel)
+		if _after == "" and motion.doing == "turn" and motion.turning_to != "": # he rolls himself over
+			if lie == motion.turning_to:
+				motion._left = 0.0
 			else:
-				_rise_step(dt, sore)
-				if phys == null:
-					return
-		else:
-			if motion.doing != "turn":
-				motion.lie = _lying()
-			motion.step(dt, _feel)
+				_after = "back" if motion.turning_to == "back" or lie == "front" else "front"
+		if _after == "":
 			_muscles(dt, sore)
+	if _after == "":
+		phys.mover = Callable()
+		phys.quick = PhysBody.QUICK
+		phys.fastest = PhysBody.FASTEST
+	elif not phys.mover.is_valid():
+		_pulls.resize(MotorNet.STEERS.size())
+		_pulls.fill(0.0)
+		phys.mover = _move
 	_show()
 
-func _lying_still() -> bool:
-	return phys.speed() < 0.9
+## What the net does with his muscles, thirty times a second while he is after something.
+func _move() -> void:
+	var force := strength() * (will.effort if will.trying else 1.0)
+	var limbs := _limbs()
+	var answer := net.run(MotorNet.senses(phys, phys.floor_y, MotorNet.GOALS.find(_after), force, limbs, _pulls))
+	MotorNet.pull(phys, answer, _pulls, force, limbs)
+
+## How good each of MotorNet.LIMBS is, 0 to 1: a broken bone gives a muscle nothing to pull on, and a hole
+## in the flesh hurts to use.
+func _limbs() -> PackedFloat32Array:
+	var out := PackedFloat32Array([1.0, 1.0, 1.0, 1.0])
+	for w in casualty.wounds:
+		var zone := MedCasualty.zone(w["part"])
+		if MedCasualty.repaired(w) or zone not in ["arm", "leg"]:
+			continue
+		var i := (0 if zone == "arm" else 2) + (0 if String(w["part"]).ends_with("_l") else 1)
+		out[i] = minf(out[i], 0.25 if w["bone"] else 1.0 - 0.35 * _pain())
+	return out
 
 ## Sets what every muscle is trying to do, from what he means to do.
 func _muscles(dt: float, sore: Dictionary) -> void:
@@ -479,12 +502,8 @@ func _muscles(dt: float, sore: Dictionary) -> void:
 		limbs = force * (0.22 if m.doing == "rest" else 0.30 + 0.55 * m.effort) # resting, he lets go
 		core = force * 0.6
 	_tone(limbs, core)
-	phys.balance = {}
 	if awake and _fallen_for < 1.4:
 		_brace(force)
-	elif m.doing == "turn" and m.turning_to != "": # arm and far leg reach across, and his trunk with them
-		var roll := wrapf(PainMotion.LIE_ROLL[m.turning_to] - PainMotion.LIE_ROLL[m.lie], -180.0, 180.0)
-		phys.balance = {"strength": force, "roll": global_basis * _heading * deg_to_rad(roll) * 45.0}
 
 ## Going down with his wits about him: hands out to meet the ground, chin away from it, knees giving.
 func _brace(force: float) -> void:
@@ -543,129 +562,8 @@ func _arm_want(n: int, goal: Vector3, pole: Vector3, dt: float, pull: float) -> 
 	var hand := Vector3(0.0, -a - b * cos(bend), -b * sin(bend))
 	var dir := to.normalized() if to.length() > 0.001 else Vector3.DOWN
 	var turn := _frame(dir, into * pole) * _frame(hand, Vector3(0.0, 0.0, 1.0)).transposed()
-	var angles := PainMotion.shoulder_angles(turn * Vector3.DOWN, turn * Basis(Vector3.RIGHT, bend) * Vector3.DOWN, -1.0 if n == 0 else 1.0)
-	var most := PainMotion.shoulder_most(angles[1])
-	var q := turn.get_rotation_quaternion()
-	if angles[0] > most:
-		q = Quaternion.IDENTITY.slerp(q, most / angles[0])
-	phys.want["uarm_" + side] = q
 	phys.want["farm_" + side] = Quaternion(Vector3.RIGHT, bend)
-
-# ------------------------------------------------------------------ getting up
-
-## He has judged that he can. First he shows it: looks up, draws his limbs in, tries his weight.
-func _start_rising() -> void:
-	_on_face = motion.lie == "front"
-	var flat := Vector3(_heading.x, 0.0, _heading.z).normalized()
-	_rise_facing = flat if _on_face else -flat
-	_stage = 0
-	_rise_time = 0.0
-	_held = 0.0
-	rising = STAGES[0][0]
-
-func _give_up() -> void:
-	rising = ""
-	falls_back += 1
-	_wait = AGAIN_AFTER
-	phys.balance = {}
-	motion.doing = "rest"
-	motion._left = 4.0
-
-func _rise_step(dt: float, _sore_wound: Dictionary) -> void:
-	_rise_time += dt
-	var stage: Array = STAGES[_stage]
-	var force: float = _feel["strength"]
-	var floor_y := _floor_y()
-	var facing := Basis.looking_at(_rise_facing, Vector3.UP)
-	var f := _rise_facing
-	var r: Vector3 = facing.x
-	var at := Vector3(_at[HIPS].x, floor_y, _at[HIPS].z)
-	var bad := 0.0
-	for w in casualty.wounds:
-		if MedCasualty.zone(w["part"]) == "leg" and not MedCasualty.repaired(w):
-			bad = -1.0 if String(w["part"]).ends_with("_l") else 1.0
-	var good := "r" if bad <= 0.0 else "l"
-	var other := "l" if good == "r" else "r"
-	var hands: Array = []
-	var spine := 0.0
-	var neck := 0.0
-	var legs := {"l": [20.0, 6.0, 40.0], "r": [20.0, 6.0, 40.0]}
-	match String(stage[0]):
-		"look": # head up to see, elbows under him, knees drawn up
-			neck = -30.0 if not _on_face else 35.0
-			spine = -12.0 if not _on_face else 8.0
-			legs = {"l": [45.0, 6.0, 80.0], "r": [60.0, 6.0, 100.0]}
-			hands = [at - f * 0.05 - r * 0.33, at - f * 0.05 + r * 0.33]
-			if _on_face:
-				hands = [at + f * 0.45 - r * 0.25, at + f * 0.45 + r * 0.25]
-		"test": # a push, to find what will take his weight
-			neck = -20.0 if not _on_face else 30.0
-			spine = -25.0 if not _on_face else 20.0
-			legs = {"l": [70.0, 8.0, 100.0], "r": [70.0, 8.0, 100.0]}
-			hands = [at - f * 0.25 - r * 0.28, at - f * 0.25 + r * 0.28]
-			if _on_face:
-				hands = [at + f * 0.40 - r * 0.22, at + f * 0.40 + r * 0.22]
-		"gather": # to hands and knees
-			neck = 25.0
-			spine = 0.0
-			legs = {"l": [80.0, 7.0, 95.0], "r": [80.0, 7.0, 95.0]}
-			hands = [at + f * 0.50 - r * 0.22, at + f * 0.50 + r * 0.22]
-		"kneel":
-			legs = {good: [95.0, 8.0, 100.0], other: [5.0, 6.0, 95.0]}
-			spine = -12.0
-			hands = [at + f * 0.30 - r * 0.22 + Vector3.UP * 0.45, at + f * 0.30 + r * 0.22 + Vector3.UP * 0.45]
-		"crouch":
-			legs = {good: [70.0, 7.0, 75.0], other: [55.0, 7.0, 75.0]}
-			spine = -8.0
-			hands = [at + f * 0.30 - r * 0.24 + Vector3.UP * 0.6, at + f * 0.30 + r * 0.24 + Vector3.UP * 0.6]
-		"stand":
-			legs = {"l": [4.0, 4.0, 6.0], "r": [4.0, 4.0, 6.0]}
-			hands = [at - r * 0.27 + Vector3.UP * 0.82, at + r * 0.27 + Vector3.UP * 0.82]
-	phys.want["chest"] = Quaternion(Vector3.RIGHT, deg_to_rad(spine))
-	phys.want["head"] = Quaternion(Vector3.RIGHT, deg_to_rad(neck))
-	for side in legs:
-		var lean: float = stage[2]
-		_leg_want(side, legs[side][0], legs[side][1], 0.0, legs[side][2], clampf(legs[side][2] - legs[side][0] - lean * 0.0, -30.0, 25.0) * -1.0)
-	for n in range(2):
-		var goal: Vector3 = hands[n]
-		goal.y = maxf(goal.y, floor_y + 0.04)
-		_arm_want(n, goal, facing * Vector3(-0.8 if n == 0 else 0.8, -0.3, 0.6), dt, 60.0)
-	_tone(minf(1.0, force + 0.15), minf(1.0, force + 0.15))
-
-	var height: float = stage[1]
-	phys.balance = {}
-	if height > 0.0:
-		var support := Vector2.ZERO
-		var names := ["shin_l", "shin_r"] if String(stage[0]) in ["gather", "kneel"] else ["foot_l", "foot_r"]
-		for name in names:
-			var p: Vector3 = phys.at(name).origin
-			support += Vector2(p.x, p.z) * 0.5
-		if String(stage[0]) in ["test", "gather"]:
-			support = Vector2(phys.at("hips").origin.x, phys.at("hips").origin.z)
-		var ramp := smoothstep(0.0, 1.6, _rise_time)
-		var from: float = maxf(0.13, float(STAGES[_stage - 1][1]))
-		phys.balance = {"strength": force * (0.55 if String(stage[0]) == "test" else 1.0), "height": lerpf(from, height, ramp), "at": support}
-		if String(stage[0]) != "test":
-			phys.balance["attitude"] = global_basis * facing * Basis(Vector3.RIGHT, -deg_to_rad(float(stage[2]) * ramp))
-
-	var reached: bool
-	match String(stage[0]):
-		"look", "test": reached = _rise_time >= float(stage[3])
-		_:
-			var lean := rad_to_deg((_turned[HIPS] * Vector3.UP).angle_to(Vector3.UP))
-			reached = absf(_at[HIPS].y - floor_y - height) < 0.12 and absf(lean - float(stage[2])) < 30.0 and _rise_time > 0.9
-	_held = _held + dt if reached else 0.0
-	if reached and (_held > 0.3 or String(stage[0]) in ["look", "test"]):
-		_held = 0.0
-		_rise_time = 0.0
-		if _stage == STAGES.size() - 1:
-			_read_body()
-			_stand()
-			return
-		_stage += 1
-		rising = STAGES[_stage][0]
-	elif _rise_time > float(stage[3]):
-		_give_up() # it was not in him this time
+	phys.want["uarm_" + side] = PhysBody.shoulder_within(turn.get_rotation_quaternion(), phys.want["farm_" + side], -1.0 if n == 0 else 1.0)
 
 ## Where hand `n` (0 left) is trying to get to, in the body's space.
 func _hand_goal(n: int, what: int, sore: Dictionary, floor_y: float) -> Vector3:
@@ -818,44 +716,3 @@ func _arm_hit(side: String, floor_y: float) -> Array:
 			out = Vector3.UP
 			elbow = part != "hand_"
 	return [deep, out, elbow]
-
-## Up: from here the game's standing body carries on, where he is and facing the way he rose.
-func _stand() -> void:
-	_blend_from.clear()
-	for b in range(_at.size()):
-		_blend_from.append(_bone(b))
-	var under := joint(HIPS)
-	var facing := global_basis * _rise_facing
-	_drop_body()
-	man.pos = Vector3(under.x, _ground.height(under.x, under.z), under.z)
-	man.yaw = atan2(-facing.x, -facing.z)
-	man.stance = 1.0 # on his feet
-	_shown_pos = man.pos + Vector3(0.0, InfantrySim.BODY_CENTER_M, 0.0)
-	_last_pos = _shown_pos
-	_speed = 0.0
-	_prone = 0.0
-	_crouch = 0.0
-	_waited = 0.0
-	global_position = man.pos
-	rotation = Vector3(0.0, man.yaw, 0.0)
-	rising = ""
-	_jerk = Vector3.ZERO
-	_jerk_speed = Vector3.ZERO
-	_blend = 1.0
-	_up_time = 0.0
-	update_pose(1.0 / 60.0, true)
-	_react(true)
-	_settle(0.0)
-
-## Eases from the last pose of getting up into the standing one.
-func _settle(delta: float) -> void:
-	_blend = maxf(0.0, _blend - delta / 1.1)
-	var k := smoothstep(0.0, 1.0, _blend)
-	var into := global_transform.affine_inverse()
-	_at[HIPS] = _at[HIPS].lerp(into * _blend_from[HIPS].origin, k)
-	_turned[HIPS] = _turned[HIPS].orthonormalized().slerp((into.basis * _blend_from[HIPS].basis).orthonormalized(), k)
-	for i in range(1, _turned.size()):
-		_joint(i, _turned[i].orthonormalized().slerp((into.basis * _blend_from[i].basis).orthonormalized(), k))
-	for upper in [L_ARM, R_ARM]:
-		_limit_shoulder(upper)
-	_show()
