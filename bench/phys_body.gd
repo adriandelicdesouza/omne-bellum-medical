@@ -324,7 +324,7 @@ func drive() -> void:
 				(body[name] as RigidBody3D).apply_torque(spring)
 				(body["chest"] as RigidBody3D).apply_torque(-spring)
 			# it tightens over the first few degrees: a stop that came on all at once would chatter
-			force = lerpf(force, float(STRONG[name]) * LIGAMENT * (2.0 if arm else 1.0), clampf(stop.length() / TIGHTENS, 0.0, 1.0))
+			force = lerpf(force, float(STRONG[name]) * LIGAMENT * (2.0 if arm or name == "head" else 1.0), clampf(stop.length() / TIGHTENS, 0.0, 1.0))
 		_motor(name, rate, force)
 	_turns.clear()
 
@@ -386,12 +386,20 @@ func _ligament(name: String) -> Vector3:
 			var past: float = a[2] - clampf(a[2], -PainMotion.TURN_IN, PainMotion.TURN_OUT)
 			out += u * deg_to_rad(past) * side
 		return out.limit_length(0.6)
-	var e := Basis(turn_of(name)).get_euler(EULER_ORDER_XYZ)
-	var out := Vector3.ZERO
+	var q := turn_of(name)
+	var e := Basis(q).get_euler(EULER_ORDER_XYZ)
+	var held := e
 	for axis in 3:
-		var held := clampf(e[axis], deg_to_rad(r[axis * 2]), deg_to_rad(r[axis * 2 + 1]))
-		out[axis] = held - e[axis]
-	return out.limit_length(0.6)
+		held[axis] = clampf(e[axis], deg_to_rad(r[axis * 2]), deg_to_rad(r[axis * 2 + 1]))
+	if held == e:
+		return Vector3.ZERO
+	# The way back as one turn in the parent's frame. The three angles are not about three fixed axes, so far from
+	# rest their differences point the wrong way, and a neck with his weight on it was pushed further over.
+	var back := (Basis.from_euler(held, EULER_ORDER_XYZ).get_rotation_quaternion() * q.inverse()).normalized()
+	if back.w < 0.0:
+		back = -back
+	var along := Vector3(back.x, back.y, back.z)
+	return (along.normalized() * 2.0 * atan2(along.length(), back.w)).limit_length(0.6) if along.length() > 0.00001 else Vector3.ZERO
 
 ## The fastest any part is moving, metres and radians a second.
 func speed() -> float:
