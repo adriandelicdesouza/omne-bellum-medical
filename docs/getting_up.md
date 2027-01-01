@@ -52,6 +52,26 @@ their hands for half a second or more, with about half his weight on them at the
 17 up at full strength, 16 at three quarters, none at a little over half. His joints are past their range by 10
 degrees for 0.4 to 0.9% of the time. His thighs go up to about 110 degrees apart as he rises, which people's do not.
 
+## One foot forward
+
+In 0.6.1 he rose by spreading his legs: feet 1.13 m apart sideways for the middle man of 100. People do not. In a
+study of 20 healthy adults of 66 to 81 rising from the floor (Burton et al. 2023, Int J Environ Res Public Health
+20(4):3507) 12 sat up first, 4 went by sitting to the side and 4 rolled over, and some went on over hands and knees or
+one knee. That gave the places he practises getting to; no recorded movement was used. What it took:
+
+- **Places.** Two more goals for the net, sitting up, and one knee with the other foot flat. Six ways (`PATHS` in
+  `practice.gd`) string them together. Only the two over hands and knees are used by `will.gd`.
+- **Which foot.** From hands and knees both sides feel alike to him, and the net treats left and right alike, so it
+  could not choose. The goal now says which foot, and `will.gd` picks the stronger leg.
+- **Worth.** Each place is worth more than any before it, and resting anywhere else is worth little.
+- **Drills.** Some tries start on one knee, or partly there, and end soon after he loses it. In whole tries he was out
+  of the kneel in half a second and learned nothing of it. The start moves back toward hands and knees as he manages.
+- **Legs.** Feet more than 0.30 m apart sideways, or a thigh far out to the side, cost points all the way up.
+
+`tools/trials.gd` prints how far his legs go for each man. 100 men: 0.40 m for the middle man, 0.70 m at worst, 93
+within half a metre. `judge.gd`, 20 men each: 18 up at full strength, 15 at three quarters, 4 at a little over half.
+He is slower than in 0.6.1 and often holds his feet up off the ground on hands and knees.
+
 ## Guessed
 
 The score, how urge, pain, trust and resolve add up, every time in `will.gd`, the reflex's gains, the muscle
