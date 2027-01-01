@@ -49,8 +49,8 @@ them. He swung his legs and arms instead. What changed:
 
 In the bench's body, 80 men with flesh wounds or a blow to the head: all got up at the first try, and 78 leaned on
 their hands for half a second or more, with about half his weight on them at the most. In `judge.gd`, 20 men each:
-20 up at full strength, 18 at three quarters, none at a little over half. His joints are past their range by 10
-degrees a little more often than in 0.6, 0.5 to 1.4% of the time.
+17 up at full strength, 16 at three quarters, none at a little over half. His joints are past their range by 10
+degrees for 0.4 to 0.9% of the time. His thighs go up to about 110 degrees apart as he rises, which people's do not.
 
 ## Guessed
 
