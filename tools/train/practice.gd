@@ -317,6 +317,8 @@ func _begin(i: int) -> void:
 	s["change"] = 0.0
 	var hard := clampf(1.3 - help * 1.5, 0.0, 1.0) # easy at first: strong, whole, and nobody bumps into him
 	s["strength"] = dice.randf_range(lerpf(0.85, 0.5, hard), 1.0)
+	if dice.randf() < 0.4 * hard: # the weak have the most to learn
+		s["strength"] = dice.randf_range(0.5, 0.72)
 	s["effort"] = 0.0 if s["start"] == 1 and dice.randf() < 0.6 else 1.0 # he puts his strength in bit by bit
 	var limbs := PackedFloat32Array([1.0, 1.0, 1.0, 1.0])
 	if dice.randf() < 0.4 * hard:

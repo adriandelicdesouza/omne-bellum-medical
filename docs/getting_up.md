@@ -71,17 +71,26 @@ one knee. That gave the places he practises getting to; no recorded movement was
 Then a second round, on what still looked wrong in 0.6.2:
 
 - **Feet.** Face down, a foot held up off the ground costs points. On hands and knees one was up 86% of the time. Now
-  it is 8 to 21%, depending on the way and his strength.
+  it is 2 to 4% at full strength.
 - **Ways.** `will.gd` also sits up first, which the net could already do.
 - **The widest moment** was no longer the rise but the swing over onto hands and knees, with his hips 0.3 m up, just
   where the cost of wide legs began. It now begins lower.
 - **His speed.** `PhysBody.drift()` counted each part's spin twice, which fed his balance reflex a slightly wrong
   speed. The test that he falls like a stone caught it.
 
-`tools/trials.gd`, 100 men with flesh wounds or a blow to the head: all got up, 99 at the first try, and stayed up.
-One went down in between. Feet 0.34 m apart sideways for the middle man, 0.48 m at worst. 51 went by hands and knees,
-34 sat up first, 14 rolled over, one went straight up. In `judge.gd`, 20 men each: 19 up at full strength and 17 at
-three quarters by rolling over, but only 1 at a little over half, where 0.6.2 had 4.
+Then a third, on the weak and on lying still:
+
+- **Weak men** get more of the practice: 40% of the harder tries are at 0.5 to 0.72 of full strength. In `judge.gd`,
+  40 men by each of three ways, 66 of 120 get up at 0.65 (46 before) and 8 at 0.55 (5 before). A net from before the
+  last polish had 29 at 0.55, but only 108 of 120 at full strength, where this one has 116.
+- **Lying on his face** he keeps his shins down (`pain_motion.gd`), except with a jolt or as he claws along. A knee was
+  bent over 45 degrees 77% of the time. Now it is 6%.
+- **Not solved:** about one in eight whose strength goes halfway up ends in a heap on his heels, not flat. He sits
+  stacked on the end stops of his hips and back. Stops that give let him down, but folded some backs far past their range.
+
+`tools/trials.gd`, 100 men with flesh wounds or a blow to the head: all got up at the first try and stayed up, and none
+went down in between. Feet 0.33 m apart sideways for the middle man, 0.50 m at worst. 54 went by hands and knees,
+34 sat up first and 12 rolled over.
 
 ## Guessed
 

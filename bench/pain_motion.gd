@@ -354,7 +354,7 @@ func _hold_lie(wave: float) -> void:
 	if lie != "front":
 		return
 	# Face down the ground is where his knees and chest would go: hips and back bend the other way, the
-	# knees go out to the side, the feet come up and the face turns to one side
+	# knees go out to the side and the face turns to one side
 	want[PITCH] = 0.0
 	want[SPINE_F] = clampf(-absf(want[SPINE_F]) * 0.3, -16.0, 0.0)
 	want[NECK_F] = -20.0
@@ -365,7 +365,8 @@ func _hold_lie(wave: float) -> void:
 		var flex := want[L_FLEX + at]
 		want[L_FLEX + at] = minf(flex * 0.15, 10.0)
 		want[L_ABD + at] = clampf(want[L_ABD + at] + flex * 0.2, -5.0, 32.0)
-		want[L_KNEE + at] = minf(want[L_KNEE + at] * (0.25 if doing == "rest" else 1.0), 105.0) # spent, his shins lie down
+		# his shins lie down: a foot held up in the air is work, and comes only with a jolt or as he claws along
+		want[L_KNEE + at] = minf(want[L_KNEE + at], 105.0) if doing == "drag" else minf(want[L_KNEE + at] * 0.25, 20.0)
 	if doing == "prop": # up on his forearms
 		want[SPINE_F] = -22.0
 		want[NECK_F] = -32.0
