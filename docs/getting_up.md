@@ -1,6 +1,6 @@
 # Getting up
 
-How a man who is down gets back on his feet in version 0.6. Three parts, each in its own file:
+How a man who is down gets back on his feet since version 0.6, with the use of his hands added after it. Three parts, each in its own file:
 
 - **Whether and how: `bench/will.gd`.** Lying there, the urge to get up grows with his strength and shrinks with
   pain. When it is strong enough he tries. He picks a way (straight up, hands and knees first, over onto his front
@@ -31,6 +31,26 @@ outside data and no downloaded weights went in.
   away as he managed. This exists only in `practice.gd`. The idea is from work on teaching robots to
   stand up. I did not open a paper for it, so take that as background and not as a source.
 - His strength, a bad limb, and shoves are varied, so that he learns to manage with less.
+
+## By his hands
+
+The net of 0.6 was never told to use his hands, and hardly did: of 71 men who got up in `judge.gd`, one leaned on
+them. He swung his legs and arms instead. What changed:
+
+- **Measuring it.** The engine does not tell the force at his hands, so `PhysBody.on_hands()` works out the least
+  share of his weight they must bear from where he touches the ground and where his middle is. It is a lower bound
+  for a man moving slowly, not a reading.
+- **Score.** Weight on his hands and a chest pushed up earn points, standing earns more if he came up that way, and
+  throwing his legs up costs points.
+- **Stages.** That alone did not change his habit. He learned it when the practice led him onto his front, onto hands
+  and knees, and onto his feet, going on from his front only once he was on it. He is told what to reach, not how.
+- **Will.** With sound arms he prefers the ways over hands and knees, and goes on from there only with weight on his
+  hands. With a bad arm he may still go straight up.
+
+In the bench's body, 80 men with flesh wounds or a blow to the head: all got up at the first try, and 78 leaned on
+their hands for half a second or more, with about half his weight on them at the most. In `judge.gd`, 20 men each:
+20 up at full strength, 18 at three quarters, none at a little over half. His joints are past their range by 10
+degrees a little more often than in 0.6, 0.5 to 1.4% of the time.
 
 ## Guessed
 

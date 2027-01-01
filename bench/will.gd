@@ -48,7 +48,8 @@ func _init(seed_value: int = 0) -> void:
 		trust[name] = _rng.randf_range(0.5, 0.8)
 
 ## `feel`: able (awake, no broken leg, not too far gone), strength 0-1, pain 0-1, lie (as PainMotion says),
-## hips and head (metres above the ground), level (0 to 1, how upright his trunk is), arms (0-1, the worse one).
+## hips and head (metres above the ground), level (0 to 1, how upright his trunk is), arms (0-1, the worse one),
+## hands (share of his weight on them, PhysBody.on_hands).
 func step(dt: float, feel: Dictionary) -> void:
 	if not feel["able"] or feel["strength"] < NEEDS * 0.6:
 		if trying or up:
@@ -82,7 +83,9 @@ func _choose(feel: Dictionary) -> void:
 			continue # he already is
 		var liking: float = trust[name] + _rng.randf_range(0.0, 0.25)
 		if name.contains("hands") or name.contains("front"):
-			liking -= 0.5 * (1.0 - float(feel["arms"])) # a bad arm will not carry him
+			liking -= 0.9 * (1.0 - float(feel["arms"])) # a bad arm will not carry him
+		else:
+			liking -= 0.5 * float(feel["arms"]) # with good arms a man pushes himself up. assumption
 		if liking > best:
 			best = liking
 			way = name
@@ -133,7 +136,7 @@ func _try(dt: float, feel: Dictionary) -> void:
 func _reached(feel: Dictionary) -> bool:
 	match goal:
 		"stand": return feel["head"] > 1.32 and feel["hips"] > 0.82
-		"fours": return feel["hips"] > 0.36 and feel["hips"] < 0.66 and feel["level"] < 0.6
+		"fours": return feel["hips"] > 0.36 and feel["hips"] < 0.66 and feel["level"] < 0.6 and feel["hands"] > 0.12
 		_: return feel["lie"] == goal
 
 func _stay_up(dt: float, feel: Dictionary) -> void:

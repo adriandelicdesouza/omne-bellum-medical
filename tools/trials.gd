@@ -29,6 +29,9 @@ func _go() -> void:
 	var worst := 0.0
 	var quick := 0.0
 	var strengths := 0.0
+	var by_hands := 0
+	var most := 0.0
+	var kicked := 0.0
 	var many := int(args[1])
 	for n in many:
 		var man := Rifleman.new()
@@ -55,6 +58,9 @@ func _go() -> void:
 		var up_for := 0.0
 		var began := 0.0
 		var strongest := 0.0
+		var leaned := 0.0
+		var share := 0.0
+		var kick := 0.0
 		for i in int(90.0 / TICK):
 			await physics_frame
 			if spec[0] != "":
@@ -80,6 +86,12 @@ func _go() -> void:
 			if began > 0.0:
 				strongest = maxf(strongest, view.strength())
 				if i % 4 == 0:
+					if up_for == 0.0 and view.phys != null:
+						var on: float = view.phys.on_hands()
+						leaned += 4.0 * TICK if on > 0.15 else 0.0
+						share = maxf(share, on)
+						if view.phys.at("hips").origin.y < 0.45:
+							kick = maxf(kick, maxf(view.phys.at("foot_l").origin.y, view.phys.at("foot_r").origin.y))
 					var p: float = view.phys.past_limits()[0]
 					looked += 1
 					past += int(p > 10.0)
@@ -89,10 +101,15 @@ func _go() -> void:
 				stayed += 1
 				break
 		strengths += strongest / many
+		if up_for > 0.0:
+			by_hands += int(leaned >= 0.5)
+			most += share
+			kicked += kick
 		tries += view.will.tries
 		given_up += view.will.failures
 		never += int(view.will.tries == 0)
 		view.free()
 	print("%s: %d men, strength %.2f: %d got up (%d at the first try), %d stayed up ten seconds, %d falls once up; %d tries, %d given up, %d never tried; up after %.0f s, %.1f s from first stirring; ways %s; past a joint by 10 degrees %.2f%% of the time, %.0f at worst; fastest part %.1f m/s" % [
 		args[0], many, strengths, up, first_try, stayed, fell, tries, given_up, never, after / maxi(1, up), climb / maxi(1, up), ways, 100.0 * past / maxi(1, looked), worst, quick])
+	print("  hands %s: %d of %d who got up leaned on them for half a second or more, at most %.0f%% of his weight on average; feet up to %.2f m" % [args[0], by_hands, up, 100.0 * most / maxi(1, up), kicked / maxi(1, up)])
 	quit()

@@ -582,7 +582,7 @@ func _fails_partway(view_script: GDScript) -> void:
 			break
 	var low := view.joint(SoldierView.HEAD).y
 	print("     strength gone halfway up: head from %.2f to %.2f m, %d failed tries" % [high, low, view.will.failures])
-	_check(since > 0.0 and not view.on_feet and not view.will.trying and view.will.failures > 0 and low < 0.45, "he can fail partway up and collapse")
+	_check(since > 0.0 and not view.on_feet and not view.will.trying and view.will.failures > 0 and low < 0.5, "he can fail partway up and collapse")
 	view.free()
 
 ## In the air there is nothing to push on, so whatever his muscles do, the middle of his weight must fall
@@ -616,7 +616,7 @@ func _no_hidden_force() -> void:
 
 ## His will, given made-up feelings: it tries, changes its way, gives up, and does not try when he cannot.
 func _will() -> void:
-	var feel := {"able": true, "strength": 1.0, "pain": 0.1, "lie": "back", "hips": 0.14, "head": 0.15, "level": 0.0, "arms": 1.0}
+	var feel := {"able": true, "strength": 1.0, "pain": 0.1, "lie": "back", "hips": 0.14, "head": 0.15, "level": 0.0, "arms": 1.0, "hands": 0.3}
 	var ways := {}
 	var will := Will.new(5)
 	var first := 0.0

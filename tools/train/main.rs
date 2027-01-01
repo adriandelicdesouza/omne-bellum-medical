@@ -231,7 +231,7 @@ fn main() {
         };
         pi.w = take(pi.w.len());
         vf.w = take(vf.w.len());
-        logstd = take(ad).iter().map(|x| x.min(-2.3)).collect();
+        logstd = take(ad).iter().map(|x| x.min(-2.2)).collect();
         seen.mean = take(od).iter().map(|x| *x as f64).collect();
         seen.var = take(od).iter().map(|x| *x as f64).collect();
         seen.n = 1e6;

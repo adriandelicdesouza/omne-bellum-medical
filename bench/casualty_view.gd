@@ -427,7 +427,8 @@ func _on_the_ground(delta: float, awake: bool) -> void:
 	if may_rise and _fallen_for > 2.0:
 		var arms := _limbs()
 		will.step(delta, {"able": awake and MedVitals.can_stand(casualty), "strength": strength(), "pain": _pain(), "lie": lie,
-			"hips": _at[HIPS].y - floor_y, "head": _at[HEAD].y - floor_y, "level": (_turned[CHEST] * Vector3.UP).y, "arms": minf(arms[0], arms[1])})
+			"hips": _at[HIPS].y - floor_y, "head": _at[HEAD].y - floor_y, "level": (_turned[CHEST] * Vector3.UP).y, "arms": minf(arms[0], arms[1]),
+			"hands": phys.on_hands() if phys != null and will.goal == "fours" else 0.0})
 	_up_time = _up_time + delta if will.up else 0.0
 	if _up_time > 4.0:
 		casualty.stood_up()

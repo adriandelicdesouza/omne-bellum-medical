@@ -253,6 +253,47 @@ var mass: float = 0.0
 var mover: Callable ## Asked every MotorNet.EVERY steps what the muscles should do, while one is set.
 var _ticks: int = 0
 
+const PAD: float = 0.03 ## Half the width of what a part rests on.
+const PLANTED: float = 0.02 ## How near the ground a part must be to count as resting on it.
+
+## The least share of his weight that must be on his hands, 0 to 1, if he is moving slowly. A lever: what rests on
+## the ground besides his hands can only hold him up if his middle is over it, and where it is not, his hands
+## bear the rest. (The engine does not tell the true forces at his hands.)
+func on_hands() -> float:
+	var hands := PackedVector2Array()
+	var others := PackedVector2Array()
+	for name in SOLID:
+		var frame := at(name)
+		var caps: Array = SOLID[name]
+		for k in caps.size():
+			for end in 2:
+				var p: Vector3 = frame * ((caps[k][end] as Vector3) - rest_of(name))
+				if p.y - float(caps[k][2]) - floor_y > PLANTED:
+					continue
+				if k == 1 and name.begins_with("farm"):
+					hands.append(Vector2(p.x, p.z))
+				else:
+					for c in [Vector2(PAD, PAD), Vector2(-PAD, PAD), Vector2(PAD, -PAD), Vector2(-PAD, -PAD)]:
+						others.append(Vector2(p.x, p.z) + c)
+	if hands.is_empty() or others.is_empty():
+		return 0.0
+	var middle := Vector2(middle().x, middle().z)
+	var hull := Geometry2D.convex_hull(others)
+	if Geometry2D.is_point_in_polygon(middle, hull):
+		return 0.0
+	var least := 1.0
+	var centre := Vector2.ZERO
+	for h in hands:
+		centre += h / hands.size()
+	hands.append(centre)
+	for h in hands: # from the hand through his middle to where the rest of him is held
+		var far := h + (middle - h) * 20.0
+		for k in hull.size() - 1:
+			var met: Variant = Geometry2D.segment_intersects_segment(h, far, hull[k], hull[k + 1])
+			if met != null:
+				least = minf(least, 1.0 - h.distance_to(middle) / maxf(0.001, h.distance_to(met)))
+	return clampf(least, 0.0, 1.0) if least < 1.0 else 0.0
+
 ## Muscles and ligaments, once a physics step. Each joint's motor is told how fast to turn toward the wanted
 ## angle and how hard it may push to do it: its muscle's strength times how hard that muscle is working. The
 ## engine solves this with the contacts, so a limb that meets something presses on it and stays. Past the end
