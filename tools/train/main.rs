@@ -2,7 +2,7 @@
 //! generalised advantage estimates (arXiv:1506.02438), written out plainly with nothing but the standard
 //! library. It starts from random numbers; no recorded movement, outside weights or data go in.
 //!   rustc -O -C target-cpu=native tools/train/main.rs -o build/train/trainer.exe
-//!   build/train/trainer.exe <port> <processes> <rounds> <out.json> <keep.bin> [learning rate]
+//!   build/train/trainer.exe <port> <processes> <rounds> <out.json> <keep.bin> [learning rate] [explore]
 //! It waits for that many tools/train/practice.gd processes, and goes on from keep.bin when it exists.
 use std::fs;
 use std::io::{Read, Write};
@@ -232,7 +232,8 @@ fn main() {
         };
         pi.w = take(pi.w.len());
         vf.w = take(vf.w.len());
-        logstd = take(ad).iter().map(|x| x.min(-2.2)).collect();
+        let explore = args.get(7).map_or(false, |s| s == "explore"); // try new things, or else polish what he can do
+        logstd = take(ad).iter().map(|x| if explore { x.max(-2.0) } else { x.min(-2.2) }).collect();
         seen.mean = take(od).iter().map(|x| *x as f64).collect();
         seen.var = take(od).iter().map(|x| *x as f64).collect();
         seen.n = 1e6;

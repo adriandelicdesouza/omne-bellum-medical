@@ -69,6 +69,11 @@ const HINGES: Array[String] = ["farm_l", "farm_r", "shin_l", "shin_r"]
 const SLACK: Dictionary = {"chest": 8.0, "head": 1.5, "uarm_l": 1.0, "uarm_r": 1.0, "farm_l": 0.6, "farm_r": 0.6,
 	"thigh_l": 4.0, "thigh_r": 4.0, "shin_l": 2.0, "shin_r": 2.0, "foot_l": 1.0, "foot_r": 1.0}
 
+## A relaxed back bends easily at first and stiffens all the way to its end. Newton metres at the end of its range:
+## about 1.3 a degree on average over some 35 degrees (McGill et al., in Watt et al. 2022, PMC9293810).
+static var spine: float = 47.0
+const STIFFENS: float = 2.7 ## How steeply: the last quarter of the range is some eight times as stiff as the first there.
+
 var body: Dictionary = {} ## name -> RigidBody3D, its origin at its joint.
 var want: Dictionary = {} ## name -> Quaternion, the joint's wanted turn from rest.
 var tone: Dictionary = {} ## name -> 0 to 1, how hard that muscle works.
@@ -330,8 +335,31 @@ func drive() -> void:
 				(body["chest"] as RigidBody3D).apply_torque(-spring)
 			# it tightens over the first few degrees: a stop that came on all at once would chatter
 			force = lerpf(force, float(STRONG[name]) * LIGAMENT * (2.0 if arm or name == "head" else 1.0), clampf(stop.length() / TIGHTENS, 0.0, 1.0))
+		elif name == "chest" and work <= 0.0:
+			var give := spine * (exp(STIFFENS * _bent(name)) - 1.0) / (exp(STIFFENS) - 1.0)
+			if give > force:
+				force = give
+				rate = _turn_back(name) * SPRINGS
 		_motor(name, rate, force)
 	_turns.clear()
+
+const SPRINGS: float = 2.0 ## assumption: how fast a bent back straightens by itself, radians a second for each radian.
+
+## How far through its range a joint is, 0 at rest and 1 where the nearest end is.
+func _bent(name: String) -> float:
+	var e := Basis(turn_of(name)).get_euler(EULER_ORDER_XYZ)
+	var out := 0.0
+	for axis in 3:
+		out = maxf(out, rad_to_deg(e[axis]) / float(RANGE[name][axis * 2 + (1 if e[axis] >= 0.0 else 0)]))
+	return minf(out, 1.0)
+
+## The turn that would bring a joint back to rest, in the parent's frame, radians.
+func _turn_back(name: String) -> Vector3:
+	var back := turn_of(name).inverse()
+	if back.w < 0.0:
+		back = -back
+	var along := Vector3(back.x, back.y, back.z)
+	return along.normalized() * 2.0 * atan2(along.length(), back.w) if along.length() > 0.00001 else Vector3.ZERO
 
 var fastest: float = FASTEST
 var quick: float = QUICK ## Faster while he moves with a purpose (MotorNet).

@@ -88,6 +88,14 @@ Then a third, on the weak and on lying still:
 - **Not solved:** about one in eight whose strength goes halfway up ends in a heap on his heels, not flat. He sits
   stacked on the end stops of his hips and back. Stops that give let him down, but folded some backs far past their range.
 
+Then a fourth, in 0.6.3, after reading more papers ([research/getting_up.md](research/getting_up.md)):
+
+- **Strength taken away step by step.** Half of the harder tries are near one low strength, which goes down a little
+  each time he manages and up when he does not. 1500 rounds trying new things, then 600 of polish. In `judge.gd` 60 of
+  120 rise at 0.55, 103 at 0.65 and 117 at full strength.
+- **A back that stiffens.** A limp back now resists more and more toward its end, 47 Nm there, from measurements of
+  relaxed living spines. 24 of 294 men ended propped up when their strength went partway, and 57 of 294 without it.
+
 `tools/trials.gd`, 100 men with flesh wounds or a blow to the head: all got up at the first try and stayed up, and none
 went down in between. Feet 0.33 m apart sideways for the middle man, 0.50 m at worst. 54 went by hands and knees,
 34 sat up first and 12 rolled over.

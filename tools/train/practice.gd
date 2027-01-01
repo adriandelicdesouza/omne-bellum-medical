@@ -19,6 +19,10 @@ var been: Array = [] ## Places he got to in earlier tries.
 ## Only here, never in the game: while he learns he is pulled up by the chest, as a learner is held, with up to
 ## this share of his weight. It fades as he manages, and a quarter of the tries have none.
 var help: float = 0.8
+## The strength the weak ones are tried at. It goes down only as they manage and up again when they do not (Tao et
+## al. 2022, docs/research/getting_up.md): men made weak at random mostly learned to stay on their knees.
+var weak: float = 0.72
+const WEAKEST: float = 0.45
 var hands: float = 0.0 ## Of those who got up lately, how many leaned on their hands.
 var ways: Dictionary = {} ## The same for each of PATHS.
 var drilled: Dictionary = {"kneel": 0.0, "lunge": 0.0, "fours": 0.0} ## And of the drills on one knee, by where they start.
@@ -38,6 +42,8 @@ func _go() -> void:
 	dice.seed = int(args[2]) * 7919 + 13
 	if args.size() > 3:
 		help = float(args[3])
+	if args.size() > 4:
+		weak = float(args[4])
 	for i in many:
 		var b := PhysBody.new()
 		root.add_child(b)
@@ -65,6 +71,7 @@ func _go() -> void:
 	for i in many:
 		_begin(i)
 		state[i]["t"] = dice.randi_range(0, LONG - 30) # so that they do not all end together
+		state[i]["weak"] = false
 	var worth := PackedFloat32Array()
 	var over := PackedFloat32Array()
 	var told := PackedFloat32Array()
@@ -148,6 +155,8 @@ func _go() -> void:
 					help = clampf(help * (0.99 if s["good"] > 0.6 else 1.006), 0.0, 0.8)
 				if s["way"] >= 0:
 					_count_move(s, 1.0 if s["goal"] == 0 and s["good"] > 0.6 else 0.0)
+				if s["weak"] and s["lay"] and s["way"] >= 0 and s["held"] <= 0.0:
+					weak = clampf(weak + (-0.004 if s["goal"] == 0 and s["good"] > 0.6 else 0.005), WEAKEST, 0.85)
 				if s["way"] >= 0 and s["lay"]:
 					var name: String = PATHS[s["way"]][0]
 					ways[name] = lerpf(ways.get(name, 0.0), 1.0 if s["goal"] == 0 and s["good"] > 0.6 else 0.0, 0.05)
@@ -156,7 +165,7 @@ func _go() -> void:
 				if s["goal"] == 0 and s["start"] != 0 and s["good"] > 0.6:
 					hands = lerpf(hands, 1.0 if s["pushed"] >= 0.5 else 0.0, 0.03)
 				if dice.randf() < 0.02:
-					print("help %.3f, by his hands %.2f, whole way %.2f: %s | %s" % [help, hands, chain, "drill %s reach %.2f, " % [str(drilled), reach] + ", ".join(moves.keys().map(func(k: String) -> String: return "%s %.2f" % [k, moves[k]])), ", ".join(ways.keys().map(func(k: String) -> String: return "%s %.2f" % [k, ways[k]]))])
+					print("weak %.3f, help %.3f, by his hands %.2f, whole way %.2f: %s | %s" % [weak, help, hands, chain, "drill %s reach %.2f, " % [str(drilled), reach] + ", ".join(moves.keys().map(func(k: String) -> String: return "%s %.2f" % [k, moves[k]])), ", ".join(ways.keys().map(func(k: String) -> String: return "%s %.2f" % [k, ways[k]]))])
 				if s["held"] <= 0.0 and s["start"] == 1:
 					s["start"] = 4
 				told[i] = float(s["goal"]) * 100.0 + float(s["start"]) * 10.0 + s["good"]
@@ -316,12 +325,13 @@ func _begin(i: int) -> void:
 	s["held"] = 0.0 if dice.randf() < 0.6 or (s["goal"] in [2, 3] and s["way"] < 0) else help * (dice.randf_range(0.75, 1.0) if dice.randf() < 0.7 else dice.randf())
 	s["change"] = 0.0
 	var hard := clampf(1.3 - help * 1.5, 0.0, 1.0) # easy at first: strong, whole, and nobody bumps into him
-	s["strength"] = dice.randf_range(lerpf(0.85, 0.5, hard), 1.0)
-	if dice.randf() < 0.4 * hard: # the weak have the most to learn
-		s["strength"] = dice.randf_range(0.5, 0.72)
+	s["strength"] = dice.randf_range(lerpf(0.85, weak, hard), 1.0)
+	s["weak"] = dice.randf() < 0.5 * hard # the weak have the most to learn
+	if s["weak"]:
+		s["strength"] = clampf(weak + dice.randfn() * 0.04, WEAKEST - 0.05, 1.0)
 	s["effort"] = 0.0 if s["start"] == 1 and dice.randf() < 0.6 else 1.0 # he puts his strength in bit by bit
 	var limbs := PackedFloat32Array([1.0, 1.0, 1.0, 1.0])
-	if dice.randf() < 0.4 * hard:
+	if not s["weak"] and dice.randf() < 0.4 * hard:
 		var bad := dice.randi() % 4
 		limbs[bad] = dice.randf_range(0.2, 0.8) if bad < 2 else dice.randf_range(0.5, 0.9)
 	s["limbs"] = limbs

@@ -5,7 +5,7 @@ The design is in [SPEC.md](SPEC.md).
 
 ## Where it stands
 
-Version 0.6.2: wounds tracked layer by layer through a body built over the skeleton; blunt trauma; armour by era;
+Version 0.6.3: wounds tracked layer by layer through a body built over the skeleton; blunt trauma; armour by era;
 a body with weight that falls, and gets up by its own will, balance and strength, with movements a small neural net
 learned by practice ([docs/getting_up.md](docs/getting_up.md)); a simulated circulation and breathing
 ([docs/physiology.md](docs/physiology.md)); a patient monitor; treatment and surgery done with the mouse. The game
