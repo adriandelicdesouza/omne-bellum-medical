@@ -7,7 +7,9 @@ extends RefCounted
 ## steps, and it can only pull with the strength he has: PhysBody turns the answer into muscle torque.
 
 const EVERY: int = 4 ## Physics steps between two answers.
-const GOALS: Array[String] = ["stand", "fours", "front", "back"]
+const GOALS: Array[String] = ["stand", "fours", "front", "back", "kneel_l", "kneel_r", "sit"]
+## kneel_l: his left foot flat in front of him, his right knee down. Which foot has to be said: from hands and knees
+## both sides feel alike to him, and a net that treats left and right alike could not choose.
 const QUICK: float = 16.0 ## PhysBody.quick while he moves with a purpose.
 const FASTEST: float = 4.5 ## And PhysBody.fastest, radians a second: he does not flail.
 const SMOOTH: float = 0.35 ## How much of a new answer his muscles take up at once.
@@ -22,7 +24,7 @@ const LIMBS: Array[String] = ["arm_l", "arm_r", "leg_l", "leg_r"]
 ## Points he feels: [part, place in the rest pose]
 const POINTS: Array = [["head", Vector3(-0.006, 1.60, -0.02)], ["farm_l", Vector3(-0.230, 0.84, 0.0)], ["farm_r", Vector3(0.218, 0.84, 0.0)],
 	["shin_l", Vector3(-0.097, 0.563, -0.007)], ["shin_r", Vector3(0.086, 0.563, -0.004)], ["foot_l", Vector3(-0.109, 0.01, -0.042)], ["foot_r", Vector3(0.097, 0.01, -0.042)]]
-const SEES: int = 1 + 3 + 3 + 3 + 3 + 3 + 24 + 4 + 24 + 4 + 21 + 7 + 23 + 5 + 4
+const SEES: int = 1 + 3 + 3 + 3 + 3 + 3 + 24 + 4 + 24 + 4 + 21 + 7 + 23 + 5 + 7
 
 var _sizes: PackedInt32Array
 var _mean: PackedFloat32Array
@@ -41,8 +43,8 @@ static func load_from(path: String) -> MotorNet:
 
 func run(seen: PackedFloat32Array) -> PackedFloat32Array:
 	var x := PackedFloat32Array()
-	x.resize(seen.size())
-	for i in seen.size():
+	x.resize(_mean.size()) # a net from before the last goals were added sees all but those
+	for i in x.size():
 		x[i] = clampf((seen[i] - _mean[i]) * _scale[i], -5.0, 5.0)
 	for layer in _weights.size():
 		var many := _sizes[layer]
@@ -101,6 +103,15 @@ static func _put(out: PackedFloat32Array, v: Vector3) -> void:
 	out.append(v.x)
 	out.append(v.y)
 	out.append(v.z)
+
+## 0 to 1, how well he is on one knee: the foot of `lead` ("l" or "r") flat with its knee up, the other knee down.
+static func on_one_knee(phys: PhysBody, lead: String, floor_y: float) -> float:
+	var l := lead == "l"
+	var fore := phys.point("shin_" + lead, POINTS[3 if l else 4][1]).y - floor_y
+	var rest := phys.point("shin_" + ("r" if l else "l"), POINTS[4 if l else 3][1]).y - floor_y
+	var sole := phys.at("foot_" + lead)
+	var flat := clampf(sole.basis.y.y, 0.0, 1.0) * exp(-maxf(0.0, sole.origin.y - floor_y - 0.10) * 8.0)
+	return clampf(fore / 0.42, 0.0, 1.0) * flat * exp(-maxf(0.0, rest - 0.09) * 8.0)
 
 ## Takes an answer up into `pulls` and tells the muscles. 0 is standing easy; 1 and -1 are the ends of a
 ## joint's range. The head is kept level by itself, as a man's is.

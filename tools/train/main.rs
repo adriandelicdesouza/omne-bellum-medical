@@ -19,6 +19,7 @@ const CLIP: f32 = 0.2;
 const KL_WANT: f32 = 0.016;
 const ENTROPY: f32 = 0.002;
 const REWARD: f32 = 0.05; // so that what a place is worth comes to a few units
+const WARM: usize = 10; // rounds in which only the sense of what a place is worth learns, so a changed worth does not wreck what he can do
 const MIRROR: bool = true;
 const AGREE: f32 = 2.0; // how strongly his left and right are to answer alike
 
@@ -231,7 +232,7 @@ fn main() {
         };
         pi.w = take(pi.w.len());
         vf.w = take(vf.w.len());
-        logstd = take(ad).iter().map(|x| x.min(-2.2)).collect();
+        logstd = take(ad).iter().map(|x| x.min(-2.3)).collect();
         seen.mean = take(od).iter().map(|x| *x as f64).collect();
         seen.var = take(od).iter().map(|x| *x as f64).collect();
         seen.n = 1e6;
@@ -422,21 +423,25 @@ fn main() {
                         g.iter_mut().for_each(|x| *x /= len);
                     }
                 }
-                opt_pi.step(&mut pi.w, &gp, lr);
+                if round >= WARM {
+                    opt_pi.step(&mut pi.w, &gp, lr);
+                }
                 opt_vf.step(&mut vf.w, &gv, 5e-4);
-                opt_sd.step(&mut logstd, &gs, lr);
+                if round >= WARM {
+                    opt_sd.step(&mut logstd, &gs, lr);
+                }
                 logstd.iter_mut().for_each(|x| *x = x.clamp(-2.7, -0.3));
             }
         }
         let kl = kl_sum / kl_n;
         if kl > KL_WANT * 1.5 {
             lr = (lr / 1.2).max(1e-5);
-        } else if kl < KL_WANT / 1.5 {
+        } else if kl < KL_WANT / 1.5 && round >= WARM {
             lr = (lr * 1.1).min(1e-3);
         }
         seen.add(&obs, od);
         if round % 20 == 19 {
-            let told: Vec<String> = tally.iter().map(|(k, (a, b))| format!("{}{}:{:.0}%", ["stand", "fours", "front", "back"][(*k / 10) as usize], ["/up", "/lying", "/mid", "/switch", "/unhelped"][(*k % 10) as usize], 100.0 * a / b)).collect();
+            let told: Vec<String> = tally.iter().map(|(k, (a, b))| format!("{}{}:{:.0}%", ["stand", "fours", "front", "back", "kneel_l", "kneel_r", "sit"][(*k / 10) as usize], ["/up", "/lying", "/mid", "/switch", "/unhelped"][(*k % 10) as usize], 100.0 * a / b)).collect();
             println!("{:5} {:6.0}s worth {:.3} kl {:.4} lr {:.1e} sd {:.2} verr {:.2} play {:.2}s all {:.2}s  {}", round + 1, started.elapsed().as_secs_f32(), since.0 / since.1, kl, lr,
                 logstd.iter().map(|x| x.exp()).sum::<f32>() / ad as f32, v_err / kl_n, t_play, t0.elapsed().as_secs_f32(), told.join(" "));
             tally.clear();

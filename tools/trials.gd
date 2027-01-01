@@ -32,6 +32,7 @@ func _go() -> void:
 	var by_hands := 0
 	var most := 0.0
 	var kicked := 0.0
+	var spread: Array = [] # [feet apart sideways, thigh out to the side, way, feet apart at the end] of each who got up
 	var many := int(args[1])
 	for n in many:
 		var man := Rifleman.new()
@@ -61,6 +62,10 @@ func _go() -> void:
 		var leaned := 0.0
 		var share := 0.0
 		var kick := 0.0
+		var side := 0.0
+		var out_by := 0.0
+		var gone := ""
+		var stance := 0.0
 		for i in int(90.0 / TICK):
 			await physics_frame
 			if spec[0] != "":
@@ -76,6 +81,7 @@ func _go() -> void:
 					up += 1
 					after += i * TICK
 					climb += i * TICK - began
+					gone = view.will.way
 					ways[view.will.way] = int(ways.get(view.will.way, 0)) + 1
 					if view.will.failures == 0 and view.will.tries == 1:
 						first_try += 1
@@ -90,6 +96,12 @@ func _go() -> void:
 						var on: float = view.phys.on_hands()
 						leaned += 4.0 * TICK if on > 0.15 else 0.0
 						share = maxf(share, on)
+						var hips: Transform3D = view.phys.at("hips")
+						if view.will.trying and hips.origin.y - view.phys.floor_y > 0.28: # as he rises: how far his legs go out to the sides
+							var right := Vector3(hips.basis.x.x, 0.0, hips.basis.x.z).normalized()
+							side = maxf(side, absf((view.phys.at("foot_l").origin - view.phys.at("foot_r").origin).dot(right)))
+							for leg in ["thigh_l", "thigh_r"]:
+								out_by = maxf(out_by, rad_to_deg(asin(clampf(absf((Basis(view.phys.turn_of(leg)) * Vector3.DOWN).x), 0.0, 1.0))))
 						if view.phys.at("hips").origin.y < 0.45:
 							kick = maxf(kick, maxf(view.phys.at("foot_l").origin.y, view.phys.at("foot_r").origin.y))
 					var p: float = view.phys.past_limits()[0]
@@ -98,10 +110,13 @@ func _go() -> void:
 					worst = maxf(worst, p)
 					quick = maxf(quick, view.phys.speed())
 			if up_for > 10.0:
+				var feet: Vector3 = view.phys.at("foot_l").origin - view.phys.at("foot_r").origin
+				stance = Vector2(feet.x, feet.z).length()
 				stayed += 1
 				break
 		strengths += strongest / many
 		if up_for > 0.0:
+			spread.append([side, out_by, gone, stance])
 			by_hands += int(leaned >= 0.5)
 			most += share
 			kicked += kick
@@ -112,4 +127,6 @@ func _go() -> void:
 	print("%s: %d men, strength %.2f: %d got up (%d at the first try), %d stayed up ten seconds, %d falls once up; %d tries, %d given up, %d never tried; up after %.0f s, %.1f s from first stirring; ways %s; past a joint by 10 degrees %.2f%% of the time, %.0f at worst; fastest part %.1f m/s" % [
 		args[0], many, strengths, up, first_try, stayed, fell, tries, given_up, never, after / maxi(1, up), climb / maxi(1, up), ways, 100.0 * past / maxi(1, looked), worst, quick])
 	print("  hands %s: %d of %d who got up leaned on them for half a second or more, at most %.0f%% of his weight on average; feet up to %.2f m" % [args[0], by_hands, up, 100.0 * most / maxi(1, up), kicked / maxi(1, up)])
+	for s in spread:
+		print("  legs %s: feet %.2f m apart sideways at most while rising, thigh out %.0f degrees, feet %.2f m apart at the end, %s" % [args[0], s[0], s[1], s[3], s[2]])
 	quit()

@@ -215,7 +215,9 @@ func drift() -> Vector3:
 
 func _physics_process(dt: float) -> void:
 	var slack: bool = tone.values().all(func(t: float) -> bool: return t <= 0.0)
-	_quiet = _quiet + dt if slack and speed() < STICKS_BELOW else 0.0
+	# Folded up on his knees with nothing holding him he is not at rest, only slow to topple.
+	_perched = slack and maxf(at("hips").origin.y, at("chest").origin.y) - floor_y > PERCHED
+	_quiet = _quiet + dt if slack and not _perched and speed() < STICKS_BELOW else 0.0
 	if _quiet > STICKS_AFTER:
 		if not settled:
 			_settle()
@@ -232,6 +234,9 @@ const STICKS_BELOW: float = 0.12 ## assumption: metres a second under which a sl
 const STICKS_AFTER: float = 0.7 ## once it has been that slow for this long.
 var settled: bool = false ## Nobody is moving him and he has come to rest.
 var _quiet: float = 0.0
+const PERCHED: float = 0.32 ## Hips or chest higher than this, metres, is not lying down.
+const LOOSE: float = 0.2 ## assumption: how much of SLACK is left in the joints then, so they do not prop him up.
+var _perched: bool = false
 
 ## Joints and cloth grip once nothing moves: the joints hold as they are and the engine lets him sleep.
 func _settle() -> void:
@@ -314,7 +319,7 @@ func drive() -> void:
 		var size := axis.length()
 		var turn := axis * (2.0 * atan2(size, error.w) / size) if size > 0.0001 else Vector3.ZERO
 		var rate := (turn * quick).limit_length(fastest) * minf(1.0, work * 4.0)
-		var force := maxf(float(SLACK[name]), float(STRONG[name]) * work)
+		var force := maxf(float(SLACK[name]) * (LOOSE if _perched else 1.0), float(STRONG[name]) * work)
 		var stop := _ligament(name)
 		if stop != Vector3.ZERO:
 			rate = (stop * HARD).limit_length(FASTEST)

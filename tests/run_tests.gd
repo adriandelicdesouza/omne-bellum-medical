@@ -427,7 +427,7 @@ func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, 
 	view._fall()
 	if on_face:
 		(view.phys.body["chest"] as RigidBody3D).apply_central_impulse(man.ahead() * 80.0)
-	var out := {"step": 0.0, "rose": false, "warned": 0.0, "fell_again": false, "failed": 0}
+	var out := {"step": 0.0, "rose": false, "warned": 0.0, "fell_again": false, "failed": 0, "apart": 0.0}
 	var before := PackedVector3Array()
 	var stood := false
 	var held := 0.0
@@ -440,6 +440,10 @@ func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, 
 		await _tick(view)
 		if view.rising != "":
 			out["rose"] = true
+		if view.will.trying and view.phys.at("hips").origin.y - view.phys.floor_y > 0.28:
+			var right: Vector3 = view.phys.at("hips").basis.x
+			var feet: Vector3 = view.phys.at("foot_l").origin - view.phys.at("foot_r").origin
+			out["apart"] = maxf(out["apart"], absf(feet.dot(Vector3(right.x, 0.0, right.z).normalized())))
 		if view.will.trying and view.will.tries == 1 and view.will.effort < 0.8:
 			out["warned"] += TICK
 		if stood and not view.on_feet:
@@ -464,10 +468,11 @@ func _left_alone(view_script: GDScript, part: String, bone: bool, blood: float, 
 func _gets_up(view_script: GDScript) -> void:
 	for case in [["a flesh wound in the arm, on his back", "forearm_r", false, 0.95, false], ["a flesh wound in the leg", "thigh_l", false, 0.9, false], ["a wound in the arm, on his face", "upper_arm_l", false, 0.92, true]]:
 		var got: Dictionary = await _left_alone(view_script, case[1], case[2], case[3], case[4])
-		print("     %s: head %.2f m, warned %.1f s, %d failed tries, moved %.2f m in a tick at most" % [case[0], got["head"], got["warned"], got["failed"], got["step"]])
+		print("     %s: head %.2f m, warned %.1f s, %d failed tries, moved %.2f m in a tick at most, feet %.2f m apart sideways at most" % [case[0], got["head"], got["warned"], got["failed"], got["step"], got["apart"]])
 		_check(got["up"] and got["head"] > 1.3, "with %s he gets up on his feet" % case[0])
 		_check(got["warned"] > 2.5, "and it shows first that he means to")
 		_check(got["step"] < 0.1, "and nothing jumps")
+		_check(got["apart"] < 0.85, "and his legs do not split as he rises") # 1.0 to 1.3 in 0.6.1
 	var broken: Dictionary = await _left_alone(view_script, "shin_l", true, 0.95, false)
 	_check(not broken["rose"] and not broken["up"] and broken["head"] < 0.8, "with a broken leg he stays down")
 	var pale: Dictionary = await _left_alone(view_script, "forearm_r", false, 0.62, false)
@@ -554,14 +559,24 @@ func _no_jitter_and_in_range(view_script: GDScript) -> void:
 	_check(lowest > 0.0, "nothing goes through the ground")
 	_check(still_speed < 0.1, "a limp body comes to rest")
 
-## On his feet again when his strength goes: he comes down, by his own weight.
+## On his way up when his strength goes: he comes down, by his own weight. Now and then a limp man ends slumped on
+## his heels, so six are tried.
 func _fails_partway(view_script: GDScript) -> void:
+	var down := 0
+	var gave_up := 0
+	for n in 6:
+		var end: Array = await _fails_one(view_script, 3 + n)
+		down += int(end[0] < 0.5)
+		gave_up += int(end[1])
+	_check(gave_up == 6 and down >= 4, "he can fail partway up and collapse (%d of 6 gave up, %d right down)" % [gave_up, down])
+
+func _fails_one(view_script: GDScript, seed_value: int) -> Array:
 	var man := Rifleman.new()
 	man.stance = 1.0
 	var casualty := MedCasualty.new(2)
 	var vitals := MedVitals.new()
 	var view: CasualtyView = view_script.new()
-	view.seed_value = 3
+	view.seed_value = seed_value
 	root.add_child(view)
 	view.setup_man(man, casualty, vitals)
 	view.live(0.001)
@@ -582,8 +597,9 @@ func _fails_partway(view_script: GDScript) -> void:
 			break
 	var low := view.joint(SoldierView.HEAD).y
 	print("     strength gone halfway up: head from %.2f to %.2f m, %d failed tries" % [high, low, view.will.failures])
-	_check(since > 0.0 and not view.on_feet and not view.will.trying and view.will.failures > 0 and low < 0.5, "he can fail partway up and collapse")
+	var out := [low, since > 0.0 and not view.on_feet and not view.will.trying and view.will.failures > 0]
 	view.free()
+	return out
 
 ## In the air there is nothing to push on, so whatever his muscles do, the middle of his weight must fall
 ## like a stone. Any hidden hand would show here.

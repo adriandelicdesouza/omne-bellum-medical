@@ -7,8 +7,8 @@ extends RefCounted
 
 const WAYS: Dictionary = { ## What he goes through on the way, as goals.
 	"straight up": ["stand"],
-	"hands and knees first": ["fours", "stand"],
-	"over onto his front first": ["front", "fours", "stand"],
+	"hands and knees first": ["fours", "kneel", "stand"],
+	"over onto his front first": ["front", "fours", "kneel", "stand"],
 	"over onto his back first": ["back", "stand"],
 }
 const STIR: float = 3.5 ## assumption: seconds over which he puts his strength into a try. Others see it coming.
@@ -20,6 +20,7 @@ var trying: bool = false
 var up: bool = false ## On his feet, and keeping himself there.
 var way: String = ""
 var goal: String = "" ## What he is after just now.
+var lead: String = "l" ## The leg he puts forward when he comes up on one knee. It does most of the lifting.
 var effort: float = 0.0 ## 0 to 1, the share of his strength he puts in.
 var resolve: float = 1.0 ## 0 to 1, how much he still believes he can.
 var urge: float = 0.0 ## Grows while he lies there able to try.
@@ -49,7 +50,8 @@ func _init(seed_value: int = 0) -> void:
 
 ## `feel`: able (awake, no broken leg, not too far gone), strength 0-1, pain 0-1, lie (as PainMotion says),
 ## hips and head (metres above the ground), level (0 to 1, how upright his trunk is), arms (0-1, the worse one),
-## hands (share of his weight on them, PhysBody.on_hands).
+## hands (share of his weight on them, PhysBody.on_hands), legs (0-1, left and right),
+## kneel (0-1, how well he is on one knee, MotorNet.on_one_knee).
 func step(dt: float, feel: Dictionary) -> void:
 	if not feel["able"] or feel["strength"] < NEEDS * 0.6:
 		if trying or up:
@@ -89,11 +91,18 @@ func _choose(feel: Dictionary) -> void:
 		if liking > best:
 			best = liking
 			way = name
+	var legs: Array = feel.get("legs", [1.0, 1.0])
+	lead = ("l" if legs[0] > legs[1] else "r") if absf(legs[0] - legs[1]) > 0.1 else ("l" if _rng.randf() < 0.5 else "r")
 	_step = 0
-	goal = WAYS[way][0]
+	_aim()
 	_stuck = 0.0
 	_there = 0.0
 	_best = _height(feel)
+
+func _aim() -> void:
+	goal = WAYS[way][_step]
+	if goal == "kneel":
+		goal += "_" + lead
 
 static func _height(feel: Dictionary) -> float:
 	return float(feel["head"]) + float(feel["hips"])
@@ -119,9 +128,9 @@ func _try(dt: float, feel: Dictionary) -> void:
 			resolve = 1.0
 			last_words = ""
 			return
-	elif _there > 0.6 + (1.0 - float(feel["strength"])) * 2.0: # a breath there, longer the weaker he is
+	elif _there > (0.35 if goal.begins_with("kneel") else 0.6) + (1.0 - float(feel["strength"])) * 2.0: # a breath there, longer the weaker he is
 		_step += 1
-		goal = WAYS[way][_step]
+		_aim()
 		_stuck = 0.0
 		_there = 0.0
 	if _stuck > PATIENCE * (0.6 + 0.6 * resolve):
@@ -137,6 +146,7 @@ func _reached(feel: Dictionary) -> bool:
 	match goal:
 		"stand": return feel["head"] > 1.32 and feel["hips"] > 0.82
 		"fours": return feel["hips"] > 0.36 and feel["hips"] < 0.66 and feel["level"] < 0.6 and feel["hands"] > 0.12
+		"kneel_l", "kneel_r": return feel.get("kneel", 0.0) > 0.5 and feel["level"] > 0.7 and feel["hips"] > 0.33
 		_: return feel["lie"] == goal
 
 func _stay_up(dt: float, feel: Dictionary) -> void:
@@ -171,5 +181,5 @@ func words() -> String:
 	if trying:
 		if effort < 0.8:
 			return "He is stirring, gathering himself: he means to get up."
-		return "He is trying to get up: %s." % ("straight up" if goal == "stand" and way == "straight up" else {"stand": "onto his feet", "fours": "onto hands and knees", "front": "over onto his front", "back": "over onto his back"}[goal])
+		return "He is trying to get up: %s." % ("straight up" if goal == "stand" and way == "straight up" else {"stand": "onto his feet", "fours": "onto hands and knees", "kneel_l": "up on one knee, left foot forward", "kneel_r": "up on one knee, right foot forward", "front": "over onto his front", "back": "over onto his back"}[goal])
 	return "" if up else last_words
