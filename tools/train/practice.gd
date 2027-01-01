@@ -9,8 +9,8 @@ const LONG: int = 420 ## Answers in one try: fourteen seconds.
 ## Ways up that people use, as goals of MotorNet, and how often each is practised. The ways are those told of in
 ## studies of adults rising from the floor (docs/getting_up.md); how to do each is left to him.
 ## 4 stands for either knee: s["lead"] says which.
-const PATHS: Array = [["roll, kneel", [2, 1, 4, 0], 0.42], ["fours, kneel", [1, 4, 0], 0.25], ["press up", [2, 1, 0], 0.08],
-	["sit, fours, kneel", [6, 1, 4, 0], 0.10], ["sit, kneel", [6, 4, 0], 0.05], ["sit, squat", [6, 0], 0.10]]
+const PATHS: Array = [["roll, kneel", [2, 1, 4, 0], 0.28], ["fours, kneel", [1, 4, 0], 0.22], ["press up", [2, 1, 0], 0.04],
+	["sit, fours, kneel", [6, 1, 4, 0], 0.26], ["sit, kneel", [6, 4, 0], 0.10], ["sit, squat", [6, 0], 0.10]]
 
 var men: Array[PhysBody] = []
 var state: Array[Dictionary] = []
@@ -434,7 +434,7 @@ func _worth(i: int) -> float:
 				var is_down := exp(-maxf(0.0, rest.y - 0.09) * 8.0)
 				var stepped := clampf(((sole.origin - rest).dot(ahead) + 0.35) / 0.75, 0.0, 1.0) # his foot brought forward
 				full = maxf(full, is_down * is_up * flat)
-				best = maxf(best, 0.15 * is_down + 0.35 * is_down * stepped + 0.15 * is_up * flat + 0.35 * is_down * is_up * flat)
+				best = maxf(best, 0.05 * is_down + 0.45 * is_down * stepped + 0.15 * is_up * flat + 0.35 * is_down * is_up * flat)
 			# Resting anywhere else is worth little: when sitting came to nearly as much, he sat.
 			out = 0.15 * maxf(0.0, chest_up) + 0.15 * level + 0.5 * best * (0.5 + 0.5 * maxf(0.0, chest_up)) + 0.7 * full * maxf(0.0, chest_up) * level
 			s["done"] = full > 0.5 and chest_up > 0.7 and hips.origin.y > 0.33
@@ -456,14 +456,17 @@ func _worth(i: int) -> float:
 	# Each place is worth about 1 at its best, and the next one on the way more than any before it. (When resting on
 	# hands and knees was worth more than standing, he learned to stay there.)
 	out = out / float([1.8, 3.3, 1.8, 1.8, 2.2, 2.2, 1.7][s["goal"]]) + float([3.0, 1.0, 0.0, 0.0, 2.0, 2.0, 0.0][s["goal"]])
-	if s["goal"] in [4, 5] or (s["goal"] != 3 and hips.origin.y > 0.28): # his legs stay under him: people do not rise through the splits
+	if s["goal"] in [4, 5] or (s["goal"] != 3 and hips.origin.y > 0.16): # his legs stay under him: people do not rise through the splits
 		var right := Vector3(hips.basis.x.x, 0.0, hips.basis.x.z).normalized()
 		var apart := absf((b.at("foot_l").origin - b.at("foot_r").origin).dot(right))
-		out -= 3.0 * clampf(apart - 0.30, 0.0, 0.6)
+		out -= 5.0 * clampf(apart - 0.28, 0.0, 0.5) * clampf((hips.origin.y - 0.14) / 0.10, 0.3, 1.0)
 		out -= 0.8 * clampf((rad_to_deg(b.at("thigh_l").basis.y.angle_to(b.at("thigh_r").basis.y)) - 100.0) / 30.0, 0.0, 1.0)
 		for leg in ["thigh_l", "thigh_r"]:
 			var along := Basis(b.turn_of(leg)) * Vector3.DOWN
 			out -= 0.8 * clampf((rad_to_deg(asin(clampf(absf(along.x), 0.0, 1.0))) - 18.0) / 20.0, 0.0, 1.0)
+	if s["goal"] != 3 and front < -0.3 and hips.origin.y < 0.75: # face down, his feet rest on the ground
+		for foot in ["foot_l", "foot_r"]:
+			out -= 0.5 * clampf((b.at(foot).origin.y - 0.17) / 0.25, 0.0, 1.0)
 	var fast := 0.0
 	for name in MotorNet.BALLS:
 		fast += b.spin_of(name).length_squared()

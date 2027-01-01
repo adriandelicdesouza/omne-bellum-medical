@@ -10,6 +10,8 @@ const WAYS: Dictionary = { ## What he goes through on the way, as goals.
 	"hands and knees first": ["fours", "kneel", "stand"],
 	"over onto his front first": ["front", "fours", "kneel", "stand"],
 	"over onto his back first": ["back", "stand"],
+	"sitting up, then hands and knees": ["sit", "fours", "kneel", "stand"],
+	"sitting up, then one knee": ["sit", "kneel", "stand"],
 }
 const STIR: float = 3.5 ## assumption: seconds over which he puts his strength into a try. Others see it coming.
 const PATIENCE: float = 4.0 ## assumption: how long he strains without getting any further.
@@ -84,8 +86,12 @@ func _choose(feel: Dictionary) -> void:
 		if (name.contains("front") and feel["lie"] == "front") or (name.contains("back") and feel["lie"] == "back"):
 			continue # he already is
 		var liking: float = trust[name] + _rng.randf_range(0.0, 0.25)
+		if name.contains("sitting") and feel["lie"] == "front":
+			continue # he cannot sit up from his face
 		if name.contains("hands") or name.contains("front"):
 			liking -= 0.9 * (1.0 - float(feel["arms"])) # a bad arm will not carry him
+		elif name.contains("sitting"):
+			liking -= 0.15 * float(feel["arms"]) # assumption: surer over his hands, if they are good
 		else:
 			liking -= 0.5 * float(feel["arms"]) # with good arms a man pushes himself up. assumption
 		if liking > best:
@@ -146,6 +152,7 @@ func _reached(feel: Dictionary) -> bool:
 	match goal:
 		"stand": return feel["head"] > 1.32 and feel["hips"] > 0.82
 		"fours": return feel["hips"] > 0.36 and feel["hips"] < 0.66 and feel["level"] < 0.6 and feel["hands"] > 0.12
+		"sit": return feel["level"] > 0.65 and feel["hips"] < 0.3
 		"kneel_l", "kneel_r": return feel.get("kneel", 0.0) > 0.5 and feel["level"] > 0.7 and feel["hips"] > 0.33
 		_: return feel["lie"] == goal
 
@@ -181,5 +188,5 @@ func words() -> String:
 	if trying:
 		if effort < 0.8:
 			return "He is stirring, gathering himself: he means to get up."
-		return "He is trying to get up: %s." % ("straight up" if goal == "stand" and way == "straight up" else {"stand": "onto his feet", "fours": "onto hands and knees", "kneel_l": "up on one knee, left foot forward", "kneel_r": "up on one knee, right foot forward", "front": "over onto his front", "back": "over onto his back"}[goal])
+		return "He is trying to get up: %s." % ("straight up" if goal == "stand" and way == "straight up" else {"stand": "onto his feet", "fours": "onto hands and knees", "sit": "sitting up", "kneel_l": "up on one knee, left foot forward", "kneel_r": "up on one knee, right foot forward", "front": "over onto his front", "back": "over onto his back"}[goal])
 	return "" if up else last_words

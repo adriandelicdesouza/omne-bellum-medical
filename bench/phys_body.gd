@@ -210,7 +210,7 @@ func drift() -> Vector3:
 	var sum := Vector3.ZERO
 	for name in body:
 		var part: RigidBody3D = body[name]
-		sum += (part.linear_velocity + part.angular_velocity.cross(part.global_basis * (_heart[name] as Vector3))) * float(PARTS[name][2])
+		sum += part.linear_velocity * float(PARTS[name][2]) # the engine gives it at the middle of the part already
 	return sum / mass
 
 func _physics_process(dt: float) -> void:

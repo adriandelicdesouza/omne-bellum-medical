@@ -51,6 +51,7 @@ func _go() -> void:
 	var out_by := PackedFloat32Array() # and the furthest a thigh went out to the side, degrees
 	side.resize(many)
 	out_by.resize(many)
+	var air := [0, 0] # moments on hands and knees, and those with a foot held up off the ground
 	var worth := 0.0
 	var past := 0.0
 	var held := PackedFloat32Array()
@@ -85,13 +86,16 @@ func _go() -> void:
 				state[i]["done"] = false
 			var feet: Vector3 = men[i].at("foot_l").origin - men[i].at("foot_r").origin
 			stance[i] = Vector2(feet.x, feet.z).length()
-			if up_at[i] < 0.0 and men[i].at("hips").origin.y > 0.35:
+			if up_at[i] < 0.0 and men[i].at("hips").origin.y > 0.28:
 				split[i] = maxf(split[i], rad_to_deg(men[i].at("thigh_l").basis.y.angle_to(men[i].at("thigh_r").basis.y)))
 				wide[i] = maxf(wide[i], stance[i])
 				var right := men[i].at("hips").basis.x
 				side[i] = maxf(side[i], absf(feet.dot(Vector3(right.x, 0.0, right.z).normalized())))
 				for leg in ["thigh_l", "thigh_r"]:
 					out_by[i] = maxf(out_by[i], rad_to_deg(asin(clampf(absf((Basis(men[i].turn_of(leg)) * Vector3.DOWN).x), 0.0, 1.0))))
+			if up_at[i] < 0.0 and -men[i].at("hips").basis.z.y < -0.5 and men[i].at("hips").origin.y > 0.35 and men[i].at("hips").origin.y < 0.7:
+				air[0] += 1
+				air[1] += int(maxf(men[i].at("foot_l").origin.y, men[i].at("foot_r").origin.y) > 0.25)
 			if up_at[i] < 0.0:
 				var share := men[i].on_hands()
 				leaned[i] += 1.0 / 30.0 if share > 0.15 else 0.0
@@ -148,6 +152,7 @@ func _go() -> void:
 		spread[0].sort()
 		spread[1].sort()
 		print("sideways while rising: feet %.2f m apart for the middle man, %.2f for the worst; thigh out %.0f degrees, %.0f for the worst; %d of %d kept their feet within 0.5 m" % [spread[0][up / 2], spread[0][-1], spread[1][up / 2], spread[1][-1], spread[0].filter(func(x: float) -> bool: return x < 0.5).size(), up])
+	print("on hands and knees a foot was up off the ground %.0f%% of the time" % (100.0 * air[1] / maxi(1, air[0])))
 	print("hands: %d of the %d who got up leaned on them for half a second or more; %.1f s on average, at most %.0f%% of his weight; feet kicked up to %.2f m" % [used, up, on, top * 100.0, kick])
 	print("start %d goal %s: %d of %d there at the end, first there after %.1f s on average; worth %.2f, fastest part %.1f m/s, worst joint %.0f degrees past" % [start, called, up, many, times / maxf(1.0, up), worth, worst_push, past])
 	quit()

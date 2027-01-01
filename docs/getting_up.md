@@ -60,7 +60,7 @@ study of 20 healthy adults of 66 to 81 rising from the floor (Burton et al. 2023
 one knee. That gave the places he practises getting to; no recorded movement was used. What it took:
 
 - **Places.** Two more goals for the net, sitting up, and one knee with the other foot flat. Six ways (`PATHS` in
-  `practice.gd`) string them together. Only the two over hands and knees are used by `will.gd`.
+  `practice.gd`) string them together.
 - **Which foot.** From hands and knees both sides feel alike to him, and the net treats left and right alike, so it
   could not choose. The goal now says which foot, and `will.gd` picks the stronger leg.
 - **Worth.** Each place is worth more than any before it, and resting anywhere else is worth little.
@@ -68,9 +68,20 @@ one knee. That gave the places he practises getting to; no recorded movement was
   of the kneel in half a second and learned nothing of it. The start moves back toward hands and knees as he manages.
 - **Legs.** Feet more than 0.30 m apart sideways, or a thigh far out to the side, cost points all the way up.
 
-`tools/trials.gd` prints how far his legs go for each man. 100 men: 0.40 m for the middle man, 0.70 m at worst, 93
-within half a metre. `judge.gd`, 20 men each: 18 up at full strength, 15 at three quarters, 4 at a little over half.
-He is slower than in 0.6.1 and often holds his feet up off the ground on hands and knees.
+Then a second round, on what still looked wrong in 0.6.2:
+
+- **Feet.** Face down, a foot held up off the ground costs points. On hands and knees one was up 86% of the time. Now
+  it is 8 to 21%, depending on the way and his strength.
+- **Ways.** `will.gd` also sits up first, which the net could already do.
+- **The widest moment** was no longer the rise but the swing over onto hands and knees, with his hips 0.3 m up, just
+  where the cost of wide legs began. It now begins lower.
+- **His speed.** `PhysBody.drift()` counted each part's spin twice, which fed his balance reflex a slightly wrong
+  speed. The test that he falls like a stone caught it.
+
+`tools/trials.gd`, 100 men with flesh wounds or a blow to the head: all got up, 99 at the first try, and stayed up.
+One went down in between. Feet 0.34 m apart sideways for the middle man, 0.48 m at worst. 51 went by hands and knees,
+34 sat up first, 14 rolled over, one went straight up. In `judge.gd`, 20 men each: 19 up at full strength and 17 at
+three quarters by rolling over, but only 1 at a little over half, where 0.6.2 had 4.
 
 ## Guessed
 

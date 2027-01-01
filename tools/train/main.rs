@@ -19,7 +19,7 @@ const CLIP: f32 = 0.2;
 const KL_WANT: f32 = 0.016;
 const ENTROPY: f32 = 0.002;
 const REWARD: f32 = 0.05; // so that what a place is worth comes to a few units
-const WARM: usize = 10; // rounds in which only the sense of what a place is worth learns, so a changed worth does not wreck what he can do
+const WARM: usize = 20; // rounds in which only the sense of what a place is worth learns, so a changed worth does not wreck what he can do
 const MIRROR: bool = true;
 const AGREE: f32 = 2.0; // how strongly his left and right are to answer alike
 
@@ -232,7 +232,7 @@ fn main() {
         };
         pi.w = take(pi.w.len());
         vf.w = take(vf.w.len());
-        logstd = take(ad).iter().map(|x| x.min(-2.3)).collect();
+        logstd = take(ad).iter().map(|x| x.min(-2.1)).collect();
         seen.mean = take(od).iter().map(|x| *x as f64).collect();
         seen.var = take(od).iter().map(|x| *x as f64).collect();
         seen.n = 1e6;

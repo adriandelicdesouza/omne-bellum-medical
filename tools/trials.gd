@@ -64,6 +64,7 @@ func _go() -> void:
 		var kick := 0.0
 		var side := 0.0
 		var out_by := 0.0
+		var widest := ""
 		var gone := ""
 		var stance := 0.0
 		for i in int(90.0 / TICK):
@@ -99,7 +100,10 @@ func _go() -> void:
 						var hips: Transform3D = view.phys.at("hips")
 						if view.will.trying and hips.origin.y - view.phys.floor_y > 0.28: # as he rises: how far his legs go out to the sides
 							var right := Vector3(hips.basis.x.x, 0.0, hips.basis.x.z).normalized()
-							side = maxf(side, absf((view.phys.at("foot_l").origin - view.phys.at("foot_r").origin).dot(right)))
+							var apart := absf((view.phys.at("foot_l").origin - view.phys.at("foot_r").origin).dot(right))
+							if apart > side:
+								side = apart
+								widest = "%s, hips at %.2f m, trunk up %.1f, effort %.1f" % [view.will.goal, hips.origin.y - view.phys.floor_y, view.phys.at("chest").basis.y.y, view.will.effort]
 							for leg in ["thigh_l", "thigh_r"]:
 								out_by = maxf(out_by, rad_to_deg(asin(clampf(absf((Basis(view.phys.turn_of(leg)) * Vector3.DOWN).x), 0.0, 1.0))))
 						if view.phys.at("hips").origin.y < 0.45:
@@ -116,7 +120,7 @@ func _go() -> void:
 				break
 		strengths += strongest / many
 		if up_for > 0.0:
-			spread.append([side, out_by, gone, stance])
+			spread.append([side, out_by, gone, stance, widest])
 			by_hands += int(leaned >= 0.5)
 			most += share
 			kicked += kick
@@ -128,5 +132,5 @@ func _go() -> void:
 		args[0], many, strengths, up, first_try, stayed, fell, tries, given_up, never, after / maxi(1, up), climb / maxi(1, up), ways, 100.0 * past / maxi(1, looked), worst, quick])
 	print("  hands %s: %d of %d who got up leaned on them for half a second or more, at most %.0f%% of his weight on average; feet up to %.2f m" % [args[0], by_hands, up, 100.0 * most / maxi(1, up), kicked / maxi(1, up)])
 	for s in spread:
-		print("  legs %s: feet %.2f m apart sideways at most while rising, thigh out %.0f degrees, feet %.2f m apart at the end, %s" % [args[0], s[0], s[1], s[3], s[2]])
+		print("  legs %s: feet %.2f m apart sideways at most while rising, thigh out %.0f degrees, feet %.2f m apart at the end, %s\n    widest when after %s" % [args[0], s[0], s[1], s[3], s[2], s[4]])
 	quit()
