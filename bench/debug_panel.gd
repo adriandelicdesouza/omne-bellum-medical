@@ -66,6 +66,9 @@ func _ready() -> void:
 			casualty.shock = 0.0
 			casualty.pain = 0.0
 			action_taken.emit("Debug: cleared shock and pain.")],
+		["Suppress", func() -> void:
+			casualty.suppress(1.0)
+			action_taken.emit("Debug: suppressed (adrenaline %.0f%%)." % (casualty.adrenaline * 100.0))],
 		["Step +10s", func() -> void:
 			if step_fn.is_valid():
 				step_fn.call(10.0)
@@ -109,5 +112,6 @@ func refresh() -> void:
 		"HeartDmg: %.0f%%  Tamp: %.0f%%  Tens: %.0f%%" % [b.heart_damage * 100.0, b.tamponade * 100.0, b.tension * 100.0],
 		"RR: %.0f  SpO2: %.0f%%  VenO2: %.0f%%  DO2: %.0f" % [b.breaths, b.saturation * 100.0, b.venous_o2 * 100.0, b.delivery],
 		"Brain: %.2f  Injury: %.0f%%  Debt: %.2fL  Cap: %.0f%%" % [b.brain, b.injury * 100.0, b.debt, b.capacity() * 100.0],
+		"Adren: %.0f%%  PercPain: %.2f  Supp: %.0f%%" % [casualty.adrenaline * 100.0, casualty.perceived_pain(), casualty.suppressed * 100.0],
 		"Shock: %.2f  Pain: %.2f  Morph: %.2f  Breath: %.2f" % [casualty.shock, casualty.pain, casualty.morphine, casualty.breath],
 	])

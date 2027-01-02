@@ -55,6 +55,7 @@ var saturation: float = 0.98 ## Arterial haemoglobin saturation, 0 to 1.
 var venous_o2: float = 0.73 ## Saturation in the blood coming back.
 var delivery: float = 1000.0 ## Oxygen reaching the body, mL a minute.
 var exertion: float = 0.0 ## 0 lying still to 1 all out. The host sets it.
+var adrenaline: float = 0.0 ## Combat adrenaline surge, 0 to 1; raises heart rate and drive.
 var debt: float = 0.0 ## Litres of oxygen his muscles are owed. This is what stamina should read.
 var brain: float = 1.0 ## Oxygen reaching his brain against what it needs.
 var injury: float = 0.0 ## Damage from too little oxygen to the brain and heart; 1 kills.
@@ -88,6 +89,7 @@ func reset() -> void:
 	venous_o2 = 0.73
 	delivery = 1000.0
 	exertion = 0.0
+	adrenaline = 0.0
 	debt = 0.0
 	brain = 1.0
 	injury = 0.0
@@ -152,7 +154,7 @@ func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 	var total := volume
 	# The pressure sensors and the sense of an emptying circulation drive the answer; pain adds to it
 	var short := clampf(1.0 - total / full, 0.0, 1.0)
-	var call_for := clampf(0.2 + (MAP_REST - mean) / 40.0 + short * 1.6 + pain * 0.2 + (tamponade + tension) * 0.35 - morphine * 0.15, 0.0, 1.0)
+	var call_for := clampf(0.2 + (MAP_REST - mean) / 40.0 + short * 1.6 + pain * 0.2 + adrenaline * 0.35 + (tamponade + tension) * 0.35 - morphine * 0.15, 0.0, 1.0)
 	drive += (call_for - drive) * minf(1.0, dt / 8.0)
 
 	# Venous return & filling: tightening the veins buys some filling, tamponade and tension block it
@@ -327,6 +329,6 @@ func state() -> Dictionary:
 	return {"saturation": saturation, "haemoglobin": haemoglobin(), "blood_litres": volume,
 		"arterial_litres": arterial, "venous_litres": venous, "micro_litres": micro,
 		"cardiac_output": output, "oxygen_delivery": delivery, "oxygen_debt": debt,
-		"exertion": exertion, "capacity": capacity(), "brain_oxygen": brain,
+		"exertion": exertion, "adrenaline": adrenaline, "capacity": capacity(), "brain_oxygen": brain,
 		"heart_damage": heart_damage, "tamponade": tamponade, "tension": tension,
 		"arrested": arrested, "rhythm": rhythm}

@@ -61,6 +61,8 @@ var blood: float:
 		body.volume = body.red
 var shock: float = 0.0
 var pain: float = 0.0
+var adrenaline: float = 0.0 ## Acute combat stress surge, 0 to 1: masks perceived pain under fire.
+var suppressed: float = 0.0 ## External suppression / being shot at, 0 to 1.
 var dead: bool = false
 var wounds: Array[Dictionary] = [] ## {part, deposit_j, depth, bone, cut, organs, exit, bleed, dressed, tied, packed, clamped, done}
 var action: Dictionary = {} ## The treatment being given: {what, wound, left}.
@@ -82,6 +84,13 @@ func _init(seed_value: int = 1) -> void:
 	_rng.seed = seed_value
 	tolerance = _rng.randf_range(-1.0, 1.0)
 	body = MedPhysiology.new(5.0 + tolerance * 0.5) # about 70 mL a kilogram
+
+func suppress(amount: float = 1.0) -> void:
+	suppressed = maxf(suppressed, clampf(amount, 0.0, 1.0))
+	adrenaline = maxf(adrenaline, clampf(0.35 + suppressed * 0.65, 0.0, 1.0))
+
+func perceived_pain() -> float:
+	return pain * (1.0 - morphine * 0.85) * (1.0 - adrenaline * 0.75)
 
 func faint_blood() -> float:
 	return FAINT_BLOOD - tolerance * 0.04
@@ -141,6 +150,7 @@ func add_path(path: Array) -> void:
 		events.append(["hit", w["part"], hard])
 		shock += float(SHOCK[area]) * hard + (0.2 if w["bone"] else 0.0)
 		pain = minf(1.0, pain + 0.4 * hard + (0.25 if w["bone"] else 0.0))
+		adrenaline = minf(1.0, adrenaline + 0.55 * hard)
 		# The brain and the spine in the neck kill, the heart nearly always, and any wound of the head
 		# or trunk may kill by shock alone
 		var luck := _rng.randf()
@@ -162,6 +172,7 @@ func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictio
 	var injuries: Array = w["injuries"]
 	shock += minf(1.2, energy_j / 500.0) * (1.4 if area == "head" else 1.0)
 	pain = minf(1.0, pain + energy_j / 300.0)
+	adrenaline = minf(1.0, adrenaline + clampf(energy_j / 300.0, 0.15, 0.65))
 	match area:
 		"head":
 			if energy_j >= 25.0:
@@ -306,6 +317,11 @@ func step(dt: float) -> void:
 				w["bleed"] = 0.0
 	shock = maxf(0.0, shock - dt * 0.035)
 	pain = maxf(0.12 * minf(3.0, wounds.size()) * (1.0 - morphine) if lost > 0.0 else 0.0, pain - dt * 0.008)
+	if suppressed > 0.0:
+		adrenaline = move_toward(adrenaline, minf(1.0, 0.35 + suppressed * 0.65), dt * 0.6)
+		suppressed = maxf(0.0, suppressed - dt * 0.15)
+	else:
+		adrenaline = maxf(0.0, adrenaline - dt / 25.0)
 	time += dt
 	morphine = maxf(0.0, morphine - dt / 600.0)
 	var holes := open_holes()
@@ -316,6 +332,7 @@ func step(dt: float) -> void:
 		breath = minf(1.0, breath + BREATH_BACK * dt)
 	bruised_lung = maxf(0.0, bruised_lung - dt / 900.0)
 	breath = minf(breath, 1.0 - bruised_lung * 0.55)
+	body.adrenaline = adrenaline
 	body.compressing = not action.is_empty() and action.get("what", "") == "compressions"
 	var left := dt
 	while left > 0.0: # short steps, so that a long one does not overshoot
@@ -423,21 +440,27 @@ func operate(what: String) -> String:
 	return why
 
 ## The same step done by the host's own hands on `w`: it is done at once. `botched` is 0 for clean work
-## and up to 1 for the worst, and costs him blood.
+## and up to 1 for the worst, adding shock/pain without deducting blood broadly.
 func perform(what: String, w: Dictionary, botched: float = 0.0) -> String:
 	var why := _ready_for(what, w)
 	if why.is_empty():
 		action = {"what": what, "wound": w}
-		hurt(botched)
+		if botched > 0.0:
+			hurt(botched)
 		_finish()
 	return why
 
-## Rough handling: a slip of the knife, a clamp on the wrong thing.
-func hurt(how_much: float) -> void:
+## Rough handling: a slip of the knife, a clamp on the wrong thing. Causes shock/pain, and only
+## increases bleeding locally on `on` if a vascular/open wound is nicked.
+func hurt(how_much: float, on: Dictionary = {}) -> void:
 	if how_much <= 0.0:
 		return
-	body.bleed(WRONG_BLOOD * how_much * body.full)
 	shock += WRONG_SHOCK * how_much
+	if not numbed:
+		pain = minf(1.0, pain + 0.08 * how_much)
+	if not on.is_empty() and not on.get("clamped", false) and not repaired(on):
+		on["bleed"] = float(on.get("bleed", 0.0)) + 0.0003 * how_much
+		on["clot"] = maxf(0.0, float(on.get("clot", 0.0)) - 0.25 * how_much)
 	events.append(["hurt", how_much])
 
 ## The step the wound wants next, or "" when it is repaired.
@@ -527,6 +550,8 @@ func clear() -> void:
 	body.reset()
 	shock = 0.0
 	pain = 0.0
+	adrenaline = 0.0
+	suppressed = 0.0
 	dead = false
 
 ## Every organ, bone or vessel any wound reached, as "kind:part".

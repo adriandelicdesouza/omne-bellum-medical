@@ -273,7 +273,13 @@ func _process(delta: float) -> void:
 func shoot(from: Vector3, dir: Vector3) -> void:
 	var shot := BenchShot.fire(man, from, dir, _arms[arm_index], RANGES[range_index], view.hit_joints(), view.anatomy_frames(), worn)
 	if not shot["hit"]:
-		last = "Missed."
+		var chest := view.joint(SoldierView.CHEST)
+		var near := Geometry3D.get_closest_point_to_segment(chest, from, from + dir.normalized() * 10.0).distance_to(chest)
+		if near < 2.2:
+			casualty.suppress(clampf(1.0 - near / 2.2, 0.35, 1.0))
+			last = "Near miss — suppressed (adrenaline %.0f%%)." % (casualty.adrenaline * 100.0)
+		else:
+			last = "Missed."
 	else:
 		var before := casualty.wounds.size()
 		var told: PackedStringArray = []
@@ -446,22 +452,36 @@ func _unshaded(colour: Color) -> StandardMaterial3D:
 	m.roughness = 0.6
 	return m
 
-## A wound on his skin, held to the bone so that it goes where he goes.
+## A flush bullet hole decal on his skin/cloth, held to the bone so that it goes where he goes.
 func _mark(pin: Array, radius: float) -> void:
-	var spot := MeshInstance3D.new()
-	var ball := SphereMesh.new()
-	ball.radius = radius
-	ball.height = radius * 2.0
-	spot.mesh = ball
-	spot.material_override = _unshaded(Color(0.22, 0.0, 0.0))
-	spot.set_meta("pin", pin)
-	_marks.add_child(spot)
-	spot.position = view.pinned(pin)
+	var d := Decal.new()
+	var tex := BenchGore.picture("hole", _marks.get_child_count() % 3)
+	d.texture_albedo = tex[0]
+	d.texture_orm = tex[1]
+	d.cull_mask = 2
+	d.upper_fade = 0.4
+	d.lower_fade = 0.4
+	var wide := radius * 2.4
+	d.size = Vector3(wide, 0.08, wide)
+	d.set_meta("pin", pin)
+	_marks.add_child(d)
+	_lay_mark(d)
+
+func _lay_mark(d: Decal) -> void:
+	var pin: Array = d.get_meta("pin")
+	var at := view.pinned(pin)
+	var b: int = pin[0]
+	var from := view.joint(b)
+	var to := view.joint(b + 1) if b != SoldierView.HEAD and b != SoldierView.HIPS else from + Vector3(0.0, 0.1, 0.0)
+	var out := at - Geometry3D.get_closest_point_to_segment(at, from, to)
+	var n := out.normalized() if out.length() > 0.01 else Vector3.UP
+	BenchGore._lay(d, at, n, Vector3.UP)
 
 func _place_marks() -> void:
 	for c in _marks.get_children():
-		c.position = view.pinned(c.get_meta("pin"))
-		(c as MeshInstance3D).material_override.no_depth_test = inside_view
+		if c is Decal:
+			_lay_mark(c as Decal)
+			(c as Decal).visible = not inside_view and gore.on
 
 ## Shows or hides what is inside him, the struck parts lit.
 func _refresh() -> void:

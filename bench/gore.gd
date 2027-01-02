@@ -182,22 +182,25 @@ func step(delta: float) -> void:
 		var out := _outward(w)
 		var flow := casualty.flow(w)
 		var lost := _outside(w)
-		# The cloth round the wound, wider as more has come out
+		# The cloth round the wound, small at first and soaking outward & downward as more comes out
 		if seen["soak"] == null:
 			seen["soak"] = _decal("stain", i % 3, 2)
 		var soak: Decal = seen["soak"]
-		var wide := clampf(0.10 + sqrt(float(w.get("lost", 0.0))) * 0.95, 0.10, 0.42)
-		_lay(soak, at, out, Vector3.UP)
-		soak.size = Vector3(wide, 0.16, wide * 1.25)
+		var soak_lost := float(w.get("lost", 0.0))
+		var wide := clampf(0.045 + sqrt(soak_lost) * 1.10, 0.045, 0.50)
+		var down_shift := Vector3.DOWN * minf(0.06, soak_lost * 1.4)
+		_lay(soak, at + down_shift, out, Vector3.UP)
+		soak.size = Vector3(wide, 0.14, wide * 1.38)
+		soak.modulate = Color(1.45, 0.95, 0.95) if flow > 0.0 else Color(0.85, 0.72, 0.72)
 		# The pool under the wound; when he has moved on, what it left stays and another begins
 		var under := Vector3(at.x, _ground.height(at.x, at.z), at.z)
-		var low := at.y - under.y < 0.45
+		var low := at.y - under.y < 0.55
 		var moved: bool = seen["pool"] != null and Vector2(under.x - seen["at"].x, under.z - seen["at"].z).length() > 0.22
 		if moved:
 			if flow > 0.0:
 				_mark(under, 0.16 + minf(0.14, flow * 30.0), under - seen["at"], 1.8)
 			var size: float = (seen["pool"] as Decal).size.x
-			if size > 0.22: # a pool worth keeping
+			if size > 0.20: # a pool worth keeping
 				var kept: Decal = seen["pool"]
 				_kept.append(kept)
 				seen["pool"] = null
@@ -205,7 +208,7 @@ func step(delta: float) -> void:
 			else:
 				seen["at"] = under
 				_lay(seen["pool"], under, Vector3.UP, Vector3.FORWARD)
-		if low and seen["pool"] == null and lost - float(seen["from"]) > 0.002:
+		if (low or lost - float(seen["from"]) > 0.005) and seen["pool"] == null and lost - float(seen["from"]) > 0.002:
 			seen["pool"] = _decal("pool", i % 3, 1)
 			seen["at"] = under
 			_lay(seen["pool"], under, Vector3.UP, Vector3(_rng.randf() - 0.5, 0.0, _rng.randf() - 0.5))
@@ -234,9 +237,10 @@ func step(delta: float) -> void:
 		if e[1] == null:
 			e[1] = _decal("stain", 1, 2)
 		var back := view.pinned(e[0])
-		var wet := clampf(0.14 + sqrt(float(casualty.wounds[e[2]].get("lost", 0.0))) * 1.0, 0.14, 0.45)
-		_lay(e[1], back, _outward({"pin": e[0]}), Vector3.UP)
-		(e[1] as Decal).size = Vector3(wet, 0.16, wet * 1.25)
+		var exit_lost := float(casualty.wounds[e[2]].get("lost", 0.0))
+		var wet := clampf(0.065 + sqrt(exit_lost) * 1.15, 0.065, 0.54)
+		_lay(e[1], back + Vector3.DOWN * minf(0.06, exit_lost * 1.4), _outward({"pin": e[0]}), Vector3.UP)
+		(e[1] as Decal).size = Vector3(wet, 0.14, wet * 1.38)
 	_fly(delta)
 
 func _fly(delta: float) -> void:
@@ -260,7 +264,7 @@ func _fly(delta: float) -> void:
 
 # ------------------------------------------------------------------ pictures, from the game
 
-## Blood seen from above. "splat" is thrown on, "pool" has spread, "stain" has soaked into cloth, "drip" fell.
+## Blood seen from above. "splat" is thrown on, "pool" has spread, "stain" has soaked into cloth, "drip" fell, "hole" is a flush wound/bullet hole.
 static func picture(kind: String, take: int) -> Array:
 	var key := "%s%d" % [kind, take]
 	if _pictures.has(key):
@@ -273,13 +277,13 @@ static func picture(kind: String, take: int) -> Array:
 	noise.frequency = 0.045
 	var thick := PackedFloat32Array()
 	thick.resize(N * N)
-	var core: float = {"splat": 0.26, "pool": 0.74, "stain": 0.50, "drip": 0.34}[kind]
-	var rough: float = {"splat": 0.22, "pool": 0.26, "stain": 0.40, "drip": 0.10}[kind]
+	var core: float = {"splat": 0.26, "pool": 0.74, "stain": 0.46, "drip": 0.34, "hole": 0.34}[kind]
+	var rough: float = {"splat": 0.22, "pool": 0.26, "stain": 0.44, "drip": 0.10, "hole": 0.18}[kind]
 	for y in range(N):
 		for x in range(N):
 			var p := Vector2(x + 0.5, y + 0.5) / N * 2.0 - Vector2.ONE
 			var edge := core + noise.get_noise_2d(x, y) * rough
-			var soft := 0.05 if kind != "stain" else 0.34
+			var soft := 0.36 if kind == "stain" else (0.07 if kind == "hole" else 0.05)
 			thick[y * N + x] = 1.0 - smoothstep(edge - soft, edge + soft, p.length())
 	if kind == "splat" or kind == "drip": # drops thrown clear of the middle, long ones pointing away from it
 		for _i in range(70 if kind == "splat" else 7):
@@ -301,9 +305,15 @@ static func picture(kind: String, take: int) -> Array:
 		for x in range(N):
 			var t := thick[y * N + x]
 			var thin := noise.get_noise_2d(x * 2.3 + 300.0, y * 2.3) * 0.5 + 0.5
-			var c := FRESH.lerp(FRESH * 0.45, clampf(t * 0.7 + thin * 0.3, 0.0, 1.0)).linear_to_srgb()
-			paint.set_pixel(x, y, Color(c.r, c.g, c.b, t * (0.96 if kind != "stain" else lerpf(0.55, 0.92, thin))))
-			gloss.set_pixel(x, y, Color(1.0, (0.55 if kind == "pool" else 0.62) if kind != "stain" else 0.85, 0.0, 1.0))
+			var p := Vector2(x + 0.5, y + 0.5) / N * 2.0 - Vector2.ONE
+			var c := FRESH.lerp(FRESH * 0.45, clampf(t * 0.7 + thin * 0.3, 0.0, 1.0))
+			if kind == "hole":
+				var center := 1.0 - smoothstep(0.10, 0.28, p.length())
+				c = c.lerp(Color(0.015, 0.002, 0.002), center)
+			c = c.linear_to_srgb()
+			paint.set_pixel(x, y, Color(c.r, c.g, c.b, t * (0.98 if kind == "hole" else (0.96 if kind != "stain" else lerpf(0.50, 0.94, thin)))))
+			var rgh := lerpf(0.42, 0.14, t) if kind == "pool" else (0.78 if kind == "stain" else (0.28 if kind == "hole" else 0.55))
+			gloss.set_pixel(x, y, Color(1.0, rgh, 0.0, 1.0))
 	paint.generate_mipmaps()
 	gloss.generate_mipmaps()
 	_pictures[key] = [ImageTexture.create_from_image(paint), ImageTexture.create_from_image(gloss)]

@@ -233,7 +233,7 @@ func _effort() -> float:
 
 ## How much it hurts just now.
 func _pain() -> float:
-	return clampf(maxf(casualty.pain, _agony) * (1.0 - casualty.morphine * 0.85), 0.0, 1.0)
+	return clampf(maxf(casualty.perceived_pain(), _agony), 0.0, 1.0)
 
 ## The wound he would put his hand to: the newest that still bleeds or hurts.
 func _sore() -> Dictionary:

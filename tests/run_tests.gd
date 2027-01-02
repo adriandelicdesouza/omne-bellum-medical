@@ -135,17 +135,22 @@ func _init() -> void:
 	var field := SurgeryField.new()
 	field.casualty = table
 	field.open(table.wounds[0])
+	var vol_before := table.body.volume
 	field.tool = "suture"
 	field.press(field.targets()[0])
-	_check(table.wounds[0]["done"].is_empty(), "the wrong instrument does not count")
+	_check(table.wounds[0]["done"].is_empty() and absf(table.body.volume - vol_before) < 0.0001, "the wrong instrument does not count and does not deduct blood broadly")
 	field.tool = "clamp"
 	field.press(field._bleeder())
 	field.tool = "suture"
-	for p in field.targets().duplicate():
-		field.press(p)
+	while field.step_name() == "suture":
+		var t := field.targets().duplicate()
+		field.press(t[0])
+		field.drag(t[0].lerp(t[1], 0.5))
+		if field.step_name() == "suture":
+			field.drag(t[1])
 	field.tool = "release"
 	field.press(field._bleeder())
-	_check(MedCasualty.repaired(table.wounds[0]) and table.bleeding() == 0.0, "clamp, four stitches and unclamp repair the artery")
+	_check(MedCasualty.repaired(table.wounds[0]) and table.bleeding() == 0.0, "clamp, four drag-stitches and unclamp repair the artery")
 
 	var shin := MedCasualty.new(3)
 	shin.add_path([{"part": "shin_r", "deposit_j": 300.0, "depth": 0.1, "bone": true, "cut": false, "organs": [], "exit": false}])
@@ -157,13 +162,22 @@ func _init() -> void:
 		field.tool = step
 		var t := field.targets().duplicate()
 		match step:
-			"cut_open", "draw_out":
+			"cut_open":
+				field.press(t[0])
+				for k in range(t.size() - 1):
+					for i in range(1, 6):
+						field.drag(t[k].lerp(t[k + 1], i / 5.0))
+			"draw_out":
 				field.press(t[0])
 				for i in range(1, 11):
 					field.drag(t[0].lerp(t[1], i / 10.0))
 			"stitch":
-				for p in t:
-					field.press(p)
+				while field.step_name() == "stitch":
+					var pair := field.targets().duplicate()
+					field.press(pair[0])
+					field.drag(pair[0].lerp(pair[1], 0.5))
+					if field.step_name() == "stitch":
+						field.drag(pair[1])
 			"set_bone":
 				field.press(field._held)
 				field.drag(field._mouse + (t[0] - field._held))
@@ -413,8 +427,33 @@ func _cardiac() -> void:
 	dbg.casualty = tamp
 	dbg.vitals = vit
 	dbg.refresh()
-	_check(dbg._readout.text.contains("Art:") and dbg._readout.text.contains("Rhythm:") and dbg._readout.text.contains("Tamp:"), "debug inspector formats compartment, rhythm, and tamponade metrics")
+	_check(dbg._readout.text.contains("Art:") and dbg._readout.text.contains("Rhythm:") and dbg._readout.text.contains("Adren:"), "debug inspector formats compartment, rhythm, and adrenaline metrics")
 	dbg.free()
+
+	# 8. Adrenaline & suppression: stay standing under pain, then feel it when safe
+	var sup := _shot_in("forearm_l", false, [])
+	sup.pain = 0.85
+	sup.suppress(1.0)
+	vit.step(sup, 1.0)
+	_check(sup.perceived_pain() < 0.35 and MedVitals.can_stand(sup), "suppression adrenaline masks pain so he can stay standing")
+	_check(vit.words(sup) == "\"I'm hit — keep moving!\"", "suppressed casualty reports adrenaline-masked status")
+	_run(sup, 35.0)
+	_check(sup.adrenaline < 0.1 and sup.perceived_pain() > 0.5 and not MedVitals.can_stand(sup), "once safe and adrenaline fades, pain returns and drops him")
+	var hole_tex := BenchGore.picture("hole", 0)
+	_check(hole_tex.size() == 2 and hole_tex[0] is ImageTexture, "flush bullet hole decal texture generates cleanly")
+
+	# 9. Pulse-linked heart rate: holds steady between beats, drops to 0 after no-pulse timeout
+	var rr := MedCasualty.new(2)
+	var rv := MedVitals.new()
+	rv.step(rr, 0.2)
+	var hr0 := rv.heart
+	rr.body.arrested = true
+	rr.body.rhythm = MedPhysiology.Rhythm.VF
+	rr.body.heart = 0.0
+	rv.step(rr, 0.5)
+	_check(absf(rv.heart - hr0) < 0.01, "displayed HR does not glide down between pulses")
+	rv.step(rr, 2.5)
+	_check(rv.heart == 0.0, "displayed HR drops to 0 after no-pulse timeout")
 
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:

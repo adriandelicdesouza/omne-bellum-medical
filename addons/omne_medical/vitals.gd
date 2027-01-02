@@ -15,21 +15,22 @@ var rhythm: MedPhysiology.Rhythm = MedPhysiology.Rhythm.SINUS
 var arrested: bool = false
 var compressing: bool = false
 
+var _phase: float = 0.0
+var _since_beat: float = 0.0
+
 ## What his body is doing this moment.
 static func target(c: MedCasualty) -> Dictionary:
 	if c.dead:
 		return {"heart": 0.0, "systolic": 0.0, "diastolic": 0.0, "oxygen": 0.0, "breaths": 0.0,
 			"rhythm": MedPhysiology.Rhythm.ASYSTOLE, "arrested": true, "compressing": false}
 	var b := c.body
-	return {"heart": b.heart, "systolic": b.systolic, "diastolic": b.diastolic, "oxygen": b.saturation * 100.0,
+	var rate := 100.0 if (b.arrested and b.compressing) else b.heart
+	return {"heart": rate, "systolic": b.systolic, "diastolic": b.diastolic, "oxygen": b.saturation * 100.0,
 		"breaths": b.breaths, "rhythm": b.rhythm, "arrested": b.arrested, "compressing": b.compressing}
 
 func step(c: MedCasualty, dt: float) -> void:
 	var to := target(c)
-	var ease := 1.0 - exp(-dt / 1.5)
-	if c.dead:
-		ease = 1.0
-	heart = lerpf(heart, to["heart"], ease)
+	var ease := 1.0 if c.dead else 1.0 - exp(-dt / 1.5)
 	systolic = lerpf(systolic, to["systolic"], ease)
 	diastolic = lerpf(diastolic, to["diastolic"], ease)
 	oxygen = lerpf(oxygen, to["oxygen"], ease)
@@ -38,6 +39,27 @@ func step(c: MedCasualty, dt: float) -> void:
 	arrested = to["arrested"]
 	compressing = to["compressing"]
 	mind = mind_of(c)
+	if c.dead:
+		heart = 0.0
+		_phase = 0.0
+		_since_beat = 0.0
+		return
+	var rate: float = to["heart"]
+	var left := dt
+	while left > 0.0:
+		var piece := minf(0.05, left)
+		left -= piece
+		_since_beat += piece
+		if rate > 1.0:
+			_phase += rate / 60.0 * piece
+			if _phase >= 1.0:
+				_phase = fmod(_phase, 1.0)
+				if _since_beat > 0.05:
+					var inst_bpm := clampf(60.0 / _since_beat, 20.0, 240.0)
+					heart = inst_bpm if heart <= 1.0 else lerpf(heart, inst_bpm, 0.45)
+				_since_beat = 0.0
+		if _since_beat > 2.5:
+			heart = 0.0
 
 static func mind_of(c: MedCasualty) -> Mind:
 	if c.dead:
@@ -60,6 +82,8 @@ func reset() -> void:
 	rhythm = MedPhysiology.Rhythm.SINUS
 	arrested = false
 	compressing = false
+	_phase = 0.0
+	_since_beat = 0.0
 
 ## What he says or does, for the record beside him.
 func words(c: MedCasualty) -> String:
@@ -77,7 +101,9 @@ func words(c: MedCasualty) -> String:
 		return "\"I'm all right.\""
 	if c.morphine > 0.5:
 		return "\"Oh... that's warm. I'm floating. Don't feel a thing.\""
-	if c.pain > 0.5:
+	if c.adrenaline > 0.6 and c.pain > 0.4 and c.perceived_pain() < 0.4:
+		return "\"I'm hit — keep moving!\""
+	if c.perceived_pain() > 0.5:
 		return "\"God, it hurts! Do something!\""
 	if open_leg(c):
 		return "\"My leg! I can't stand on it.\""
@@ -85,14 +111,14 @@ func words(c: MedCasualty) -> String:
 
 ## Whether a man on the ground could get up by himself. assumption, all of it: awake and no more than
 ## confused, no unrepaired broken leg or hip and no hit to the spine, blood well short of fainting, pain
-## he can bear (morphine helps) and breath enough.
+## he can bear (morphine and adrenaline help) and breath enough.
 static func can_stand(c: MedCasualty) -> bool:
 	if c.dead or mind_of(c) > Mind.CONFUSED:
 		return false
 	for w in c.wounds:
 		if not MedCasualty.repaired(w) and (w["bone"] and (MedCasualty.zone(w["part"]) == "leg" or w["part"] in ["lower_torso", "groin"]) or "spine" in w["organs"]):
 			return false
-	return c.body.volume >= c.body.full * 0.68 and c.pain * (1.0 - c.morphine * 0.85) < 0.5 and c.body.saturation > 0.82
+	return c.body.volume >= c.body.full * 0.68 and c.perceived_pain() < 0.5 and c.body.saturation > 0.82
 
 static func open_leg(c: MedCasualty) -> bool:
 	return c.wounds.any(func(w: Dictionary) -> bool: return w["bone"] and MedCasualty.zone(w["part"]) == "leg" and not MedCasualty.repaired(w))
