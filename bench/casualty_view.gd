@@ -33,6 +33,7 @@ var may_rise: bool = true
 var breath_fx: bool = true ## Visual/audio breathing toggle (debugger).
 var debug_choking: bool = false ## Force choking FX in debugger.
 var debug_wheezing: bool = false ## Force wheezing FX in debugger.
+var euphoria := EuphoriaEngine.new() ## Active procedural balance, fall bracing, and hit-site reach.
 var will: Will ## Whether he tries to get up, and how.
 var net: MotorNet ## What he knows of moving his own weight.
 var rising: String: ## What he is after while he tries to get up, "" when he is not trying.
@@ -83,6 +84,7 @@ func renew() -> void:
 	_jerk_speed = Vector3.ZERO
 	_agony = 0.0
 	_stand_hand_init = false
+	euphoria.reset()
 	for b in _bands:
 		(b[0] as Node).queue_free()
 	_bands.clear()
@@ -144,7 +146,8 @@ func _bone(b: int) -> Transform3D:
 ## A blow: `push` in m/s at `where`.
 func struck(where: Vector3, push: Vector3, hard: float) -> void:
 	_agony = minf(1.0, _agony + 0.5 + hard * 0.3)
-	_jerk_speed += global_basis.inverse() * push * (1.6 + hard * 1.4)
+	_jerk_speed += global_basis.inverse() * push * (1.1 + hard * 0.8)
+	euphoria.on_hit(global_basis.inverse() * (where - global_transform * _at[CHEST]), global_basis.inverse() * push, hard)
 	if motion != null:
 		motion.jolt(0.5 + hard)
 		_dead_for = 0.0
@@ -158,7 +161,7 @@ func struck(where: Vector3, push: Vector3, hard: float) -> void:
 				near = d
 				nearest = name
 		var part: RigidBody3D = phys.body[nearest]
-		part.apply_impulse(push.limit_length(18.0) * (1.2 + hard), where - part.global_position)
+		part.apply_impulse(push.limit_length(7.0) * (0.65 + 0.55 * hard), where - part.global_position)
 
 ## Pain without a blow: the knife, a clumsy hand.
 func wince(how_much: float) -> void:
@@ -276,11 +279,13 @@ func _react(awake: bool, delta: float = 1.0 / 60.0) -> void:
 	var can_breathe := breath_fx and not casualty.dead and not casualty.body.arrested and vitals.breaths >= 1.0
 	var pant := sin(_clock * TAU * vitals.breaths / 60.0) * (0.015 + (1.0 - casualty.breath) * 0.05) if can_breathe else 0.0
 	var choke_bob := pow(maxf(0.0, sin(_clock * 7.5 + sin(_clock * 2.3) * 1.4)), 2.0) * 0.10 if is_choking() else 0.0
-	var turn := Basis.from_euler(Vector3(-bow + _jerk.z * 1.4 - pant - choke_bob * 0.4, _jerk.x * 0.9, -_jerk.x * 1.1))
+	var eu := euphoria.step_standing(delta)
+	var eu_lean: Vector3 = eu["spine_lean"]
+	var turn := Basis.from_euler(Vector3(-bow + _jerk.z * 1.4 - pant - choke_bob * 0.4 + eu_lean.x, _jerk.x * 0.9, -_jerk.x * 1.1 + eu_lean.z))
 	var arms := {}
 	for b in [L_HAND, R_HAND]:
 		arms[b] = [_at[b], _turned[b]]
-	_at[HIPS] += _jerk * 0.25 + sway - Vector3(0.0, bow * 0.08 + (1.0 - load_sup) * 0.12, 0.0) + shake
+	_at[HIPS] += _jerk * 0.25 + sway + (eu["hip_shift"] as Vector3) - Vector3(0.0, bow * 0.08 + (1.0 - load_sup) * 0.12, 0.0) + shake
 	var was := _turned[HIPS]
 	_turned[SPINE] = was * Basis.IDENTITY.slerp(turn, 0.5)
 	_joint(SPINE, _turned[SPINE])
@@ -555,7 +560,9 @@ func _muscles(dt: float, sore: Dictionary) -> void:
 		if casualty.plegia == "tetra":
 			for arm_part in ["uarm_l", "farm_l", "uarm_r", "farm_r"]:
 				phys.stiff[arm_part] = 0.0
-	if awake and _fallen_for < 1.4:
+	if euphoria.enabled:
+		euphoria.apply_ragdoll(dt, phys, _at, _turned, _floor_y(), force, awake, _fallen_for, casualty.plegia, _arm_want, _leg_want, CHEST, HIPS, global_basis.inverse() * man.ahead())
+	elif awake and _fallen_for < 1.4:
 		_brace(force)
 
 ## Going down with his wits about him: hands out to meet the ground, chin away from it, knees giving.

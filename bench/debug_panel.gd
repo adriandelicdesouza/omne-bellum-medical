@@ -61,6 +61,19 @@ func _ready() -> void:
 			refresh())
 		_fx_buttons[key] = tb
 		fx_row.add_child(tb)
+	var eu_btn := Button.new()
+	eu_btn.text = "Euphoria"
+	eu_btn.toggle_mode = true
+	eu_btn.button_pressed = true
+	eu_btn.focus_mode = Control.FOCUS_NONE
+	eu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	eu_btn.add_theme_font_size_override("font_size", 11)
+	eu_btn.toggled.connect(func(on: bool) -> void:
+		if view != null and view.euphoria != null:
+			view.euphoria.enabled = on
+			action_taken.emit("Debug: Euphoria %s." % ("ON" if on else "OFF"))
+		refresh())
+	fx_row.add_child(eu_btn)
 
 	var grid := GridContainer.new()
 	grid.columns = 3

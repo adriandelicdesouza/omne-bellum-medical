@@ -569,6 +569,14 @@ func _cardiac() -> void:
 	air_c.step(2.0)
 	_check(air_c.breath < breath_before, "supine airway obstruction reduces breath capacity")
 
+	# 15. EuphoriaEngine procedural stumble & hit reaction
+	var eu := EuphoriaEngine.new()
+	eu.on_hit(Vector3(0.15, 0.05, -0.10), Vector3(0.0, 0.0, 3.0), 0.8)
+	var st := eu.step_standing(0.1)
+	_check((st["hip_shift"] as Vector3).length() > 0.01 and (st["spine_lean"] as Vector3).length() > 0.01 and eu.hit_timer > 0.5, "EuphoriaEngine produces stumble shift and spine counter-lean on hit")
+	eu.reset()
+	_check(eu.hit_timer == 0.0 and eu.stumble == Vector3.ZERO, "EuphoriaEngine reset clears stumble and hit timer")
+
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
 	var at: PackedVector3Array = _poses()[0]

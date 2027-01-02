@@ -312,7 +312,7 @@ func shoot(from: Vector3, dir: Vector3) -> void:
 				told.append("%d J reaches him." % roundi(face["behind_j"]))
 		last = " ".join(told) if not told.is_empty() else "It only broke the skin."
 		var hard := clampf(SmallArms.energy(_arms[arm_index], shot["speed"]) / 2000.0, 0.2, 1.0)
-		view.struck(entry, dir.normalized() * (4.0 + 10.0 * hard), hard)
+		view.struck(entry, dir.normalized() * (1.6 + 3.4 * hard), hard)
 		if added > 0 and shot["stopped_by"] == "":
 			_mark(view.pin(entry), 0.014)
 			if casualty.wounds[-1]["exit"]:
