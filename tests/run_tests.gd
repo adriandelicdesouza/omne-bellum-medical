@@ -455,6 +455,13 @@ func _cardiac() -> void:
 	rv.step(rr, 2.5)
 	_check(rv.heart == 0.0, "displayed HR drops to 0 after no-pulse timeout")
 
+	# 10. Heart gunshot does not stop the heart on impact; it keeps beating and gushing blood
+	var gsw_heart := MedCasualty.new(7)
+	gsw_heart.add_path([{"part": "upper_torso", "deposit_j": 900.0, "depth": 0.12, "bone": false, "cut": false, "organs": ["heart"], "exit": true}])
+	_check(not gsw_heart.dead and not gsw_heart.body.arrested and gsw_heart.bleeding() > 0.0, "a heart gunshot does not instantly stop the heart; blood keeps gushing")
+	_run(gsw_heart, 3.0)
+	_check(not gsw_heart.dead and gsw_heart.body.output > 0.5 and gsw_heart.body.red < gsw_heart.body.full, "heart continues pumping and losing blood for seconds after impact")
+
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
 	var at: PackedVector3Array = _poses()[0]

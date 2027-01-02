@@ -5,7 +5,7 @@ The design is in [SPEC.md](SPEC.md).
 
 ## Where it stands
 
-Version 2.0.0: wounds tracked layer by layer through a body built over the skeleton; blunt trauma; armour by era;
+Version 2.0.1: wounds tracked layer by layer through a body built over the skeleton; blunt trauma; armour by era;
 a body with weight that falls, and gets up by its own will, balance and strength, with movements a small neural net
 learned by practice ([docs/getting_up.md](docs/getting_up.md)); a simulated circulation across arterial, venous and
 microvascular compartments with cardiac tamponade, tension pneumothorax, arrhythmias, arrest and CPR

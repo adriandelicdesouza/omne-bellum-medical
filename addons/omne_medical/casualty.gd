@@ -151,14 +151,12 @@ func add_path(path: Array) -> void:
 		shock += float(SHOCK[area]) * hard + (0.2 if w["bone"] else 0.0)
 		pain = minf(1.0, pain + 0.4 * hard + (0.25 if w["bone"] else 0.0))
 		adrenaline = minf(1.0, adrenaline + 0.55 * hard)
-		# The brain and the spine in the neck kill, the heart nearly always, and any wound of the head
-		# or trunk may kill by shock alone
-		var luck := _rng.randf()
-		if ("brain" in organs and float(w["deposit_j"]) > 40.0) or ("spine" in organs and w["part"] == "neck") \
-				or ("heart" in organs and luck < 0.85) or (area == "head" and luck < 0.35 * hard) or (area == "torso" and luck < 0.08 * hard):
+		# Only catastrophic CNS destruction (brain > 40 J or cervical spine) kills instantly; heart,
+		# chest, and torso wounds keep beating and gushing blood until tamponade or exsanguination.
+		if ("brain" in organs and float(w["deposit_j"]) > 40.0) or ("spine" in organs and w["part"] == "neck"):
 			_die()
 		elif "heart" in organs:
-			body.heart_damage = minf(1.0, body.heart_damage + 0.25 * hard)
+			body.heart_damage = minf(1.0, body.heart_damage + 0.30 * hard)
 			body.tamponade = minf(1.0, body.tamponade + 0.15 * hard)
 
 ## A blow that does not break the skin: a fall, a club, blast debris, or a bullet that armour held.
@@ -203,10 +201,12 @@ func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictio
 				shock += 0.4
 				body.heart_damage = minf(1.0, body.heart_damage + clampf((energy_j - 400.0) / 1200.0, 0.15, 0.55))
 				body.tamponade = minf(1.0, body.tamponade + clampf((energy_j - 500.0) / 2000.0, 0.0, 0.25))
-				if _rng.randf() < (energy_j - 450.0) / 1500.0:
-					wounds.append(w)
-					_die()
-					return w
+				if _rng.randf() < (energy_j - 450.0) / 2500.0:
+					# Commotio cordis: VF arrest rather than instant death
+					body.arrested = true
+					body.rhythm = MedPhysiology.Rhythm.VF
+					body.heart = 0.0
+					body.output = 0.0
 		_:
 			if energy_j >= 110.0:
 				injuries.append("bone broken")
