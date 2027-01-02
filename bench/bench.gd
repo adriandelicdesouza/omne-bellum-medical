@@ -448,14 +448,16 @@ func _apply_scenario(idx: int) -> void:
 	clear()
 	match idx:
 		1: # Tension Pneumo
-			var w := casualty.add_path([{"part": "upper_torso", "into": "lung", "exit": false, "energy_j": 240.0, "hole": 0.002}])
-			w["pin"] = view.pin(view.joint(SoldierView.CHEST) + Vector3(0.08, 0.04, -0.09))
+			casualty.add_path([{"part": "upper_torso", "deposit_j": 240.0, "depth": 0.1, "bone": false, "cut": false, "organs": ["lung"], "exit": false}])
+			if not casualty.wounds.is_empty():
+				casualty.wounds[-1]["pin"] = view.pin(view.joint(SoldierView.CHEST) + Vector3(0.08, 0.04, -0.09))
 			casualty.body.tension = 0.55
 			casualty.breath = 0.55
 			last = "Scenario: Tension pneumothorax (wheezing + rising pressure)."
 		2: # Airway Choke
-			var w := casualty.add_path([{"part": "neck", "into": "airway", "exit": false, "energy_j": 95.0, "hole": 0.001}])
-			w["pin"] = view.pin(view.joint(SoldierView.NECK) + Vector3(0.0, 0.02, -0.05))
+			casualty.add_path([{"part": "neck", "deposit_j": 95.0, "depth": 0.05, "bone": false, "cut": false, "organs": ["airway"], "exit": false}])
+			if not casualty.wounds.is_empty():
+				casualty.wounds[-1]["pin"] = view.pin(view.joint(SoldierView.NECK) + Vector3(0.0, 0.02, -0.05))
 			last = "Scenario: Airway trauma (choking + gasping)."
 		3: # Severe Hypoxia
 			casualty.body.saturation = 0.55
@@ -463,12 +465,14 @@ func _apply_scenario(idx: int) -> void:
 			advance(3.0)
 			last = "Scenario: Severe hypoxia (SpO2 55% -> LOC)."
 		4: # Femoral Bleed
-			var w := casualty.add_path([{"part": "thigh_r", "into": "artery", "exit": false, "energy_j": 260.0, "hole": 0.004}])
-			w["pin"] = view.pin(view.joint(SoldierView.R_THIGH) + Vector3(0.0, -0.15, -0.06))
+			casualty.add_path([{"part": "thigh_r", "deposit_j": 260.0, "depth": 0.08, "bone": false, "cut": true, "organs": [], "exit": false}])
+			if not casualty.wounds.is_empty():
+				casualty.wounds[-1]["pin"] = view.pin(view.joint(SoldierView.R_THIGH) + Vector3(0.0, -0.15, -0.06))
 			last = "Scenario: Right femoral arterial bleed."
 		5: # Spinal (Para)
-			var w := casualty.add_path([{"part": "upper_torso", "into": "spine", "exit": false, "energy_j": 190.0, "hole": 0.001}])
-			w["pin"] = view.pin(view.joint(SoldierView.CHEST) + Vector3(0.0, 0.0, 0.09))
+			casualty.add_path([{"part": "upper_torso", "deposit_j": 190.0, "depth": 0.12, "bone": true, "cut": false, "organs": ["spine"], "exit": false}])
+			if not casualty.wounds.is_empty():
+				casualty.wounds[-1]["pin"] = view.pin(view.joint(SoldierView.CHEST) + Vector3(0.0, 0.0, 0.09))
 			last = "Scenario: Thoracic spinal cord hit (paraplegia)."
 	_write()
 
