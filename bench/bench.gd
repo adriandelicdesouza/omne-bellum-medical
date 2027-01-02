@@ -425,7 +425,7 @@ func give(what: String, on: Dictionary) -> void:
 	var w: Dictionary = casualty.action["wound"]
 	if w.has("pin") and not what in ["morphine", "plasma", "decompress", "compressions"]:
 		var colour: Color = {"tourniquet": Color(0.06, 0.06, 0.05), "seal": Color(0.75, 0.78, 0.70)}.get(what, Color(0.80, 0.77, 0.68))
-		view.band(view.pinned(w["pin"]), colour, 0.035 if what == "tourniquet" else 0.09)
+		view.band(view.pinned(w["pin"]), colour, 0.038 if what == "tourniquet" else 0.09, what)
 		if what == "tourniquet":
 			view.wince(1.0)
 

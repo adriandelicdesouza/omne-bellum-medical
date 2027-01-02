@@ -625,6 +625,18 @@ func _cardiac() -> void:
 	var rel_msg := tq_c.release_tourniquet(tq_w)
 	_check("reperfusion" in rel_msg and tq_c.body.lactate > lac_before, "prolonged tourniquet release causes reperfusion lactate washout")
 
+	# 17. MedicalGear procedural PBR textures & multi-part attachments
+	var tq_node := MedicalGear.build_attachment("tourniquet", 0.095, 0.038, Vector3.FORWARD)
+	var bnd_node := MedicalGear.build_attachment("bandage", 0.095, 0.09, Vector3.FORWARD)
+	var seal_node := MedicalGear.build_attachment("seal", 0.185, 0.09, Vector3.FORWARD)
+	var pack_node := MedicalGear.build_attachment("pack", 0.095, 0.09, Vector3.FORWARD)
+	_check(tq_node.get_child_count() == 4 and bnd_node.get_child_count() == 2 and seal_node.get_child_count() == 2 and pack_node.get_child_count() == 1, "MedicalGear builds multi-part 3D attachments for tq, bandage, seal, and pack")
+	_check(MedicalGear.material("tourniquet").normal_enabled and MedicalGear.material("bandage").albedo_texture != null, "MedicalGear generates PBR albedo and normal textures")
+	tq_node.free()
+	bnd_node.free()
+	seal_node.free()
+	pack_node.free()
+
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
 	var at: PackedVector3Array = _poses()[0]

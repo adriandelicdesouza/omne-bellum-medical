@@ -179,30 +179,33 @@ func wince(how_much: float) -> void:
 	if motion != null:
 		motion.jolt(0.5 * how_much)
 
-## A dressing (white) or a tourniquet (dark strap) round a limb or the trunk.
-func band(where: Vector3, colour: Color, wide: float) -> void:
+## A textured dressing, windlass tourniquet, occlusive chest seal, or hemostatic packing on him.
+func band(where: Vector3, _colour: Color, wide: float, kind: String = "bandage") -> void:
 	var p := pin(where)
 	var b: int = p[0]
 	var from := joint(b)
 	var to := joint(b + 1) if not b in [HIPS, HEAD] else from + Vector3(0, 0.1, 0)
 	var on := Geometry3D.get_closest_point_to_segment(where, from, to)
-	var ring := MeshInstance3D.new()
-	var shape := CylinderMesh.new()
 	var thick: float = {CHEST: 0.185, SPINE: 0.155, HIPS: 0.172, HEAD: 0.112, NECK: 0.068, L_THIGH: 0.095, R_THIGH: 0.095, L_SHIN: 0.072, R_SHIN: 0.072}.get(b, 0.062)
-	shape.top_radius = thick
-	shape.bottom_radius = thick
-	shape.height = wide
-	ring.mesh = shape
-	var paint := StandardMaterial3D.new()
-	paint.albedo_color = colour
-	paint.roughness = 0.9
-	ring.material_override = paint
-	ring.top_level = true
-	add_child(ring)
 	var up := (to - from).normalized()
-	var side := up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.FORWARD).normalized()
-	var seat := Transform3D(Basis(side, up, side.cross(up)), on)
-	_bands.append([ring, b, _bone(b).affine_inverse() * seat])
+	var radial_world := (where - on)
+	radial_world = radial_world.normalized() if radial_world.length() > 0.01 else Vector3.FORWARD
+	var bone_inv := _bone(b).basis.inverse()
+	var radial_local := (bone_inv * radial_world).normalized()
+	var gear := MedicalGear.build_attachment(kind, thick, wide, radial_local)
+	gear.top_level = true
+	add_child(gear)
+	var seat: Transform3D
+	if kind in ["seal", "pack"]:
+		var n := radial_world
+		var ref := up if absf(n.dot(up)) < 0.9 else Vector3.RIGHT
+		var x_ax := ref.cross(n).normalized()
+		var z_ax := n.cross(x_ax).normalized()
+		seat = Transform3D(Basis(x_ax, n, z_ax), where + n * 0.004)
+	else:
+		var side := up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.FORWARD).normalized()
+		seat = Transform3D(Basis(side, up, side.cross(up)), on)
+	_bands.append([gear, b, _bone(b).affine_inverse() * seat])
 
 func skin_meshes() -> Array:
 	var out: Array = []
@@ -236,7 +239,7 @@ func live(delta: float) -> void:
 	casualty.body.exertion = _effort()
 	_draw_body()
 	for b in _bands:
-		(b[0] as MeshInstance3D).global_transform = _bone(b[1]) * (b[2] as Transform3D)
+		(b[0] as Node3D).global_transform = _bone(b[1]) * (b[2] as Transform3D)
 
 ## How hard his muscles are working, 0 lying still to 1 all out.
 func _effort() -> float:
