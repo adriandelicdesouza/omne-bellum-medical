@@ -61,7 +61,27 @@ var brain: float = 1.0 ## Oxygen reaching his brain against what it needs.
 var injury: float = 0.0 ## Damage from too little oxygen to the brain and heart; 1 kills.
 var heart_damage: float = 0.0 ## Direct or ischemic myocardial damage, 0 to 1; lowers contractility.
 var tamponade: float = 0.0 ## Pericardial pressure/blood around the heart, 0 to 1; blocks filling.
-var tension: float = 0.0 ## Intrathoracic tension pneumothorax pressure, 0 to 1; blocks venous return.
+var lung_l: float = 1.0 ## Left lung integrity, 0 to 1.
+var lung_r: float = 1.0 ## Right lung integrity, 0 to 1.
+var tension_l: float = 0.0 ## Left tension pneumothorax pressure, 0 to 1.
+var tension_r: float = 0.0 ## Right tension pneumothorax pressure, 0 to 1.
+## Peak intrathoracic tension pneumothorax pressure, 0 to 1; blocks venous return.
+var tension: float:
+	get: return maxf(tension_l, tension_r)
+	set(v):
+		var c := clampf(v, 0.0, 1.0)
+		tension_l = c
+		tension_r = c
+var paco2: float = 40.0 ## Arterial CO2, mmHg.
+var lactate: float = 1.0 ## Serum lactate, mmol/L.
+var ph: float = 7.40 ## Arterial pH.
+var temp_c: float = 37.0 ## Core body temperature, C.
+var fio2: float = 0.21 ## Inspired oxygen fraction (0.21 room air .. 1.0).
+var icp: float = 0.0 ## Intracranial pressure surge above baseline, 0 to 1.
+var epi: float = 0.0 ## Active epinephrine effect (0..1.5), set by MedCasualty.
+var atropine: float = 0.0 ## Active atropine effect (0..1.5), set by MedCasualty.
+var amiodarone: float = 0.0 ## Active amiodarone effect (0..1.5), set by MedCasualty.
+var ketamine: float = 0.0 ## Active ketamine effect (0..1.5), set by MedCasualty.
 var arrested: bool = false ## True when spontaneous circulation has stopped (may be bridged by CPR).
 var compressing: bool = false ## True while chest compressions are actively being given.
 var cpr_time: float = 0.0 ## Seconds of continuous effective compressions.
@@ -95,7 +115,20 @@ func reset() -> void:
 	injury = 0.0
 	heart_damage = 0.0
 	tamponade = 0.0
-	tension = 0.0
+	lung_l = 1.0
+	lung_r = 1.0
+	tension_l = 0.0
+	tension_r = 0.0
+	paco2 = 40.0
+	lactate = 1.0
+	ph = 7.40
+	temp_c = 37.0
+	fio2 = 0.21
+	icp = 0.0
+	epi = 0.0
+	atropine = 0.0
+	amiodarone = 0.0
+	ketamine = 0.0
 	arrested = false
 	compressing = false
 	cpr_time = 0.0
@@ -149,30 +182,63 @@ func infuse(litres: float) -> void:
 	var room := maxf(0.0, full - volume)
 	venous += minf(room, litres)
 
+## Whole blood / packed RBCs: restores both venous volume and oxygen-carrying red cells.
+func infuse_whole_blood(litres: float) -> void:
+	var room := maxf(0.0, full - volume)
+	var add := minf(room, litres)
+	venous += add
+	red = minf(full, red + add)
+
+## Delivers a defibrillation shock. Effective for shockable rhythms (VF / VT).
+func defib() -> String:
+	if rhythm != Rhythm.VF and rhythm != Rhythm.VT:
+		return "Shock not advised (non-shockable rhythm)."
+	var total := volume
+	if total / full < 0.38 or tamponade >= 0.72 or tension >= 0.72 or heart_damage >= 0.88:
+		return "Shock delivered — refractory (fix volume/pressure first)."
+	var amio_bonus := amiodarone * 0.25
+	var epi_bonus := epi * 0.15
+	var acid_pen := clampf((7.25 - ph) * 0.5, 0.0, 0.3)
+	var chance := clampf(0.75 + amio_bonus + epi_bonus - acid_pen - heart_damage * 0.35, 0.25, 0.98)
+	if randf() <= chance or amiodarone > 0.3 or not arrested:
+		arrested = false
+		cpr_time = 0.0
+		rhythm = Rhythm.TACHY
+		heart = 115.0
+		stroke = STROKE_REST * 0.65 * clampf(1.0 - heart_damage * 0.65, 0.2, 1.0)
+		output = heart * stroke / 1000.0
+		brain = maxf(brain, 0.35)
+		return "Shock delivered — converted to sinus/tachy!"
+	return "Shock delivered — remained in VF/VT."
+
 ## One step. `lungs` is how much of his lungs works (1 whole, 0 none), `pain` and `morphine` 0 to 1.
 func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 	var total := volume
-	# The pressure sensors and the sense of an emptying circulation drive the answer; pain adds to it
+	# The pressure sensors and the sense of an emptying circulation drive the answer; pain and epi add to it
 	var short := clampf(1.0 - total / full, 0.0, 1.0)
-	var call_for := clampf(0.2 + (MAP_REST - mean) / 40.0 + short * 1.6 + pain * 0.2 + adrenaline * 0.35 + (tamponade + tension) * 0.35 - morphine * 0.15, 0.0, 1.0)
+	var call_for := clampf(0.2 + (MAP_REST - mean) / 40.0 + short * 1.6 + pain * 0.2 + adrenaline * 0.35 + epi * 0.45 + ketamine * 0.15 + (tamponade + tension) * 0.35 - morphine * 0.15, 0.0, 1.0)
 	drive += (call_for - drive) * minf(1.0, dt / 8.0)
 
 	# Venous return & filling: tightening the veins buys some filling, tamponade and tension block it
 	var ven_share := venous / maxf(0.1, full * VEN_SHARE)
 	var empty_at := 0.40 - 0.10 * drive
 	var filled := clampf((ven_share - empty_at) / (1.0 - 0.42), 0.0, 1.15)
-	var chest_block := clampf(1.0 - tamponade * 0.72 - tension * 0.68, 0.05, 1.0)
+	var chest_block := clampf(1.0 - tamponade * 0.72 - tension * 0.45 - (tension_l + tension_r) * 0.23, 0.05, 1.0)
 	filled *= chest_block
 
-	var contractility := clampf(1.0 - heart_damage * 0.65, 0.2, 1.0)
+	var acid_dep := clampf((7.30 - ph) * 1.4, 0.0, 0.45)
+	var contractility := clampf(1.0 - heart_damage * 0.65 - acid_dep + epi * 0.20, 0.2, 1.15)
 	var mech_output := 0.0
 	if not arrested:
 		stroke = STROKE_REST * minf(1.15, pow(filled, 1.7)) * contractility
-		heart = HEART_REST + 85.0 * maxf(0.0, drive - 0.2) / 0.8 + exertion * 80.0 - morphine * 6.0 + (tamponade + tension) * 18.0
-		# A nearly empty heart slows before it stops
+		heart = HEART_REST + 85.0 * maxf(0.0, drive - 0.2) / 0.8 + exertion * 80.0 - morphine * 6.0 + (tamponade + tension) * 18.0 + epi * 28.0 + atropine * 32.0
+		# A nearly empty heart slows before it stops; Cushing reflex slows HR on high ICP
 		heart = lerpf(35.0, heart, clampf((total / full - 0.42) / 0.12, 0.0, 1.0))
 		heart *= clampf(brain * 2.5, 0.2, 1.0)
-		if heart_damage >= 0.45 or (heart_damage >= 0.25 and brain < 0.55):
+		if icp > 0.45:
+			heart *= clampf(1.0 - (icp - 0.45) * 0.85, 0.45, 1.0)
+		var vt_thresh := 0.45 + amiodarone * 0.22
+		if heart_damage >= vt_thresh or (heart_damage >= 0.25 + amiodarone * 0.15 and brain < 0.55):
 			rhythm = Rhythm.VT
 			heart = maxf(heart, 165.0)
 			stroke *= 0.65
@@ -203,8 +269,8 @@ func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 	else:
 		if compressing:
 			cpr_time += dt
-			# Compressions generate ~28% of resting cardiac output, scaled by available volume and tamponade
-			mech_output = 1.40 * clampf(total / full, 0.35, 1.0) * clampf(1.0 - tamponade * 0.55, 0.2, 1.0)
+			# Compressions generate ~28% of resting cardiac output, scaled by available volume, tamponade, and epi
+			mech_output = (1.40 + epi * 0.35) * clampf(total / full, 0.35, 1.0) * clampf(1.0 - tamponade * 0.55, 0.2, 1.0)
 			output = mech_output
 			stroke = 20.0
 			if rhythm == Rhythm.ASYSTOLE:
@@ -229,7 +295,7 @@ func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 			heart = 38.0 if rhythm == Rhythm.PEA else 0.0
 
 	# Compartment flow: heart pumps venous -> arterial; arterial runs off through micro -> venous
-	var vessels := (0.94 + 0.31 * drive) * (1.0 - exertion * 0.25)
+	var vessels := (0.94 + 0.31 * drive + epi * 0.35) * (1.0 - exertion * 0.25)
 	var rest_out := HEART_REST * STROKE_REST / 1000.0
 	var p_art := MAP_REST * clampf(arterial / maxf(0.05, full * ART_SHARE), 0.0, 2.2)
 	var p_ven := 8.0 * clampf(venous / maxf(0.1, full * VEN_SHARE), 0.0, 2.0) + (tamponade + tension) * 14.0
@@ -240,7 +306,9 @@ func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 	micro += (q_sys - q_cap) * dt
 	venous += (q_cap - q_pump) * dt
 
-	var target_mean := MAP_REST * clampf(arterial / maxf(0.05, full * ART_SHARE), 0.0, 2.2)
+	var target_mean := MAP_REST * clampf(arterial / maxf(0.05, full * ART_SHARE), 0.0, 2.2) + epi * 14.0
+	if icp > 0.45 and not arrested:
+		target_mean += (icp - 0.45) * 65.0 # Cushing reflex hypertension
 	if arrested and not compressing:
 		target_mean = maxf(8.0, p_art * 0.65)
 	mean += (target_mean - mean) * minf(1.0, dt / 1.5)
@@ -254,9 +322,11 @@ func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 	systolic = maxf(0.0, mean + swing * 2.0 / 3.0 + 0.3 * (MAP_REST / 93.0 - 1.0))
 	diastolic = maxf(0.0, mean - swing / 3.0)
 
-	# Breathing: faster for want of oxygen, air, or blood, and for pain; morphine slows it; stops in arrest
-	var eff_lungs := clampf(lungs * (1.0 - tension * 0.75), 0.0, 1.0)
-	var want := 14.0 + (1.0 - eff_lungs) * 18.0 + short * 30.0 + pain * 8.0 + exertion * 22.0 + minf(12.0, debt * 6.0) - morphine * 6.0
+	# Breathing: bilateral lung integrity + tension; faster for want of oxygen, air, or blood, and for pain; morphine slows it
+	var eff_l := clampf(minf(lungs, lung_l) * (1.0 - tension_l * 0.75), 0.0, 1.0)
+	var eff_r := clampf(minf(lungs, lung_r) * (1.0 - tension_r * 0.75), 0.0, 1.0)
+	var eff_lungs := 0.5 * (eff_l + eff_r)
+	var want := 14.0 + (1.0 - eff_lungs) * 18.0 + short * 30.0 + pain * 8.0 + exertion * 22.0 + minf(12.0, debt * 6.0) + clampf((paco2 - 42.0) * 0.25, 0.0, 14.0) - morphine * 6.0
 	want *= 0.0 if arrested else clampf(brain * 2.5, 0.0, 1.0)
 	breaths += (want - breaths) * minf(1.0, dt / 5.0)
 
@@ -266,7 +336,9 @@ func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 	if arrested and compressing:
 		reach = maxf(reach, 0.35) # passive ventilation during compressions
 	var co2 := 40.0 * (demand / VO2_REST) / maxf(0.15, reach * (1.0 + exertion * 3.0))
-	var po2 := clampf(149.0 - co2 / 0.8, 0.0, 130.0)
+	paco2 += (clampf(co2, 18.0, 110.0) - paco2) * minf(1.0, dt / 10.0)
+	var pio2 := maxf(0.0, fio2 * 713.0)
+	var po2 := clampf(pio2 - co2 / 0.8, 0.0, 650.0)
 	alveolar += (po2 - alveolar) * minf(1.0, dt / 12.0) # the lungs hold a store
 	var shunt := clampf((1.0 - eff_lungs) * 0.55 + 0.02, 0.0, 1.0)
 	var carried := O2_PER_G * haemoglobin() * 10.0 # mL per litre of blood at full saturation
@@ -283,12 +355,18 @@ func step(dt: float, lungs: float, pain: float, morphine: float) -> void:
 	var spare := delivery * 0.7 - demand
 	if spare < 0.0:
 		debt = minf(6.0, debt - spare * dt / 60000.0)
+		lactate = minf(18.0, lactate + (-spare / 250.0) * dt * 0.045)
 	else:
 		debt = maxf(0.0, debt - minf(spare, 500.0) * dt / 60000.0)
+		lactate = maxf(1.0, lactate - dt * 0.012)
+	ph = clampf(7.40 - 0.008 * (paco2 - 40.0) - 0.035 * maxf(0.0, lactate - 1.5), 6.80, 7.60)
+	# Core temperature cools during shock/hypoperfusion and rewarms when perfused
+	var target_temp := 37.0 - clampf(short * 3.5 + maxf(0.0, 65.0 - mean) / 25.0, 0.0, 4.0)
+	temp_c += (target_temp - temp_c) * minf(1.0, dt / (240.0 if target_temp < temp_c else 360.0))
 
-	# The brain keeps its own blood flow while the mean pressure is above about 60 mmHg (autoregulation,
-	# textbook figure) and loses it in proportion below
-	var perfused := clampf(mean / 62.0, 0.0, 1.0)
+	# The brain keeps its own blood flow while CPP (MAP - ICP) is above ~60 mmHg (autoregulation)
+	var cpp := maxf(0.0, mean - icp * 55.0)
+	var perfused := clampf(cpp / 62.0, 0.0, 1.0)
 	var oxygen := clampf(saturation * sqrt(haemoglobin() / HB_WHOLE) / 0.93, 0.0, 1.05)
 	brain += (perfused * oxygen - brain) * minf(1.0, dt / 4.0)
 	if brain < 0.32:
@@ -331,4 +409,6 @@ func state() -> Dictionary:
 		"cardiac_output": output, "oxygen_delivery": delivery, "oxygen_debt": debt,
 		"exertion": exertion, "adrenaline": adrenaline, "capacity": capacity(), "brain_oxygen": brain,
 		"heart_damage": heart_damage, "tamponade": tamponade, "tension": tension,
+		"tension_l": tension_l, "tension_r": tension_r, "lung_l": lung_l, "lung_r": lung_r,
+		"paco2": paco2, "lactate": lactate, "ph": ph, "temp_c": temp_c, "fio2": fio2, "icp": icp,
 		"arrested": arrested, "rhythm": rhythm}

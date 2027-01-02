@@ -152,6 +152,7 @@ func _build_hud() -> void:
 	_choice(other, ["Standing", "Kneeling", "Lying"], 0, func(i: int) -> void: set_stance([1.0, 0.5, 0.0][i]))
 	_choice(other, ["Basic", "Standard", "Elaborate"], 2, func(i: int) -> void: casualty.level = i)
 	_choice(other, ["Scenario...", "Tension Pneumo", "Airway Choke", "Severe Hypoxia", "Femoral Bleed", "Spinal (Para)"], 0, _apply_scenario)
+	_choice(other, ["Pharm / Resus...", "Whole Blood (0.5L)", "Defib Shock", "NPA Airway", "Toggle O2 100%", "Sternal Rub", "TXA", "Epinephrine", "Ketamine", "Fentanyl", "Naloxone", "Atropine", "Amiodarone"], 0, _apply_pharm)
 	var blood := _button(other, "Blood", func() -> void: show_blood(not gore.on), true)
 	blood.button_pressed = gore.on
 	var who := _button(other, "Medic", func() -> void: medic = not medic, true)
@@ -400,7 +401,7 @@ func use(screen: Vector2) -> void:
 		"morphine", "plasma", "decompress", "compressions": give(hand, {})
 		"strike": strike(from, dir)
 		"check":
-			last = vitals.words(casualty) if w.is_empty() else casualty.describe(BodyModel.WORDS)[casualty.wounds.find(w)]
+			last = casualty.check_avpu(vitals) if w.is_empty() else casualty.describe(BodyModel.WORDS)[casualty.wounds.find(w)]
 		"surgery":
 			if w.is_empty():
 				last = "No wound there."
@@ -474,6 +475,31 @@ func _apply_scenario(idx: int) -> void:
 			if not casualty.wounds.is_empty():
 				casualty.wounds[-1]["pin"] = view.pin(view.joint(SoldierView.CHEST) + Vector3(0.0, 0.0, 0.09))
 			last = "Scenario: Thoracic spinal cord hit (paraplegia)."
+	_write()
+
+func _apply_pharm(idx: int) -> void:
+	if idx <= 0:
+		return
+	match idx:
+		1:
+			casualty.body.infuse_whole_blood(0.5)
+			last = "Infused 0.5 L whole blood."
+		2: last = casualty.body.defib()
+		3:
+			casualty.npa = not casualty.npa
+			last = "NPA airway %s." % ("placed" if casualty.npa else "removed")
+		4:
+			casualty.body.fio2 = 1.0 if casualty.body.fio2 < 0.5 else 0.21
+			last = "Supplemental O2: FiO2 %.0f%%." % (casualty.body.fio2 * 100.0)
+		5: last = casualty.check_avpu(vitals)
+		6: last = casualty.give_drug("txa")
+		7: last = casualty.give_drug("epinephrine")
+		8: last = casualty.give_drug("ketamine")
+		9: last = casualty.give_drug("fentanyl")
+		10: last = casualty.give_drug("naloxone")
+		11: last = casualty.give_drug("atropine")
+		12: last = casualty.give_drug("amiodarone")
+	_happened()
 	_write()
 
 func set_stance(stance: float) -> void:

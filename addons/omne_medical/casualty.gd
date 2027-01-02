@@ -67,6 +67,9 @@ var plegia: String = "" ## "", "para" (thoracic/lumbar cord severed), or "tetra"
 var alertness: float = 1.0 ## Continuous consciousness level (0..1) with asymmetric recovery lag.
 var sedation: float = 0.0 ## Opioid/pharmacological CNS depression (0..1).
 var airway_obstructed: bool = false ## Positional supine airway obstruction when obtunded/unresponsive.
+var npa: bool = false ## Nasopharyngeal airway placed: relieves positional tongue obstruction.
+var icp_bleed: float = 0.0 ## Progressive intracranial bleed rate raising ICP.
+var drugs := MedPharmacology.new() ## Combat trauma pharmacology suite.
 var dead: bool = false
 var wounds: Array[Dictionary] = [] ## {part, deposit_j, depth, bone, cut, organs, exit, bleed, dressed, tied, packed, clamped, done}
 var action: Dictionary = {} ## The treatment being given: {what, wound, left}.
@@ -94,7 +97,7 @@ func suppress(amount: float = 1.0) -> void:
 	adrenaline = maxf(adrenaline, clampf(0.35 + suppressed * 0.65, 0.0, 1.0))
 
 func perceived_pain() -> float:
-	return pain * (1.0 - morphine * 0.85) * (1.0 - adrenaline * 0.75)
+	return pain * (1.0 - maxf(morphine * 0.85, drugs.analgesia())) * (1.0 - adrenaline * 0.75)
 
 func faint_blood() -> float:
 	return FAINT_BLOOD - tolerance * 0.04
@@ -161,6 +164,10 @@ func add_path(path: Array) -> void:
 			_die()
 		elif "spine" in organs and float(w["deposit_j"]) > 35.0:
 			plegia = "tetra" if w["part"] == "neck" else ("para" if plegia.is_empty() else plegia)
+		if not dead and "lung" in organs and not w.has("lung_side"):
+			w["lung_side"] = String(w.get("side", "l" if wounds.size() % 2 == 0 else "r"))
+		if not dead and ("brain" in organs or (area == "head" and float(w["deposit_j"]) > 80.0)):
+			icp_bleed = minf(0.02, icp_bleed + 0.006)
 		if not dead and "heart" in organs:
 			body.heart_damage = minf(1.0, body.heart_damage + 0.30 * hard)
 			body.tamponade = minf(1.0, body.tamponade + 0.15 * hard)
@@ -189,6 +196,7 @@ func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictio
 				injuries.append("bleeding inside the skull")
 				w["bleed"] = 0.0015
 				w["organs"].append("brain")
+				icp_bleed = minf(0.02, icp_bleed + 0.008)
 				out_until = time + 3600.0
 		"torso":
 			if energy_j >= 60.0:
@@ -306,10 +314,15 @@ func step(dt: float) -> void:
 		if "heart" in w["organs"] and not repaired(w):
 			heart_open = true
 		w["lost"] = float(w.get("lost", 0.0)) + out * dt
-		# Small bleeds clot; a fast one washes the clot away
+		if w["tied"]:
+			w["tq_time"] = float(w.get("tq_time", 0.0)) + dt
+			if float(w["tq_time"]) > 300.0:
+				pain = minf(1.0, pain + 0.004 * dt)
+				body.lactate = minf(18.0, body.lactate + 0.004 * dt)
+		# Small bleeds clot; lethal triad (hypothermia, acidosis, dilution) slows it; TXA speeds it
 		if out > 0.0 and out < CLOTS_BELOW and not w["cut"]: # a cut artery does not stop by itself
 			var slow := 3.0 if kind(w) == Kind.INTERNAL else 1.0 # nothing presses on an organ
-			w["clot"] = minf(1.0, float(w.get("clot", 0.0)) + dt / (CLOT_SEC * slow) * (2.0 if w["dressed"] else 1.0))
+			w["clot"] = minf(1.0, float(w.get("clot", 0.0)) + dt / (CLOT_SEC * slow) * (2.0 if w["dressed"] else 1.0) * coag_factor())
 	var lost := lost_art + lost_org + lost_ven
 	body.bleed(lost_art * body.full * dt, "artery")
 	body.bleed(lost_org * body.full * dt, "organ")
@@ -322,7 +335,7 @@ func step(dt: float) -> void:
 			if w["pool"] <= 0.0:
 				w["bleed"] = 0.0
 	shock = maxf(0.0, shock - dt * 0.035)
-	pain = maxf(0.12 * minf(3.0, wounds.size()) * (1.0 - morphine) if lost > 0.0 else 0.0, pain - dt * 0.008)
+	pain = maxf(0.12 * minf(3.0, wounds.size()) * (1.0 - maxf(morphine, drugs.analgesia())) if lost > 0.0 else 0.0, pain - dt * 0.008)
 	if suppressed > 0.0:
 		adrenaline = move_toward(adrenaline, minf(1.0, 0.35 + suppressed * 0.65), dt * 0.6)
 		suppressed = maxf(0.0, suppressed - dt * 0.15)
@@ -331,11 +344,29 @@ func step(dt: float) -> void:
 	time += dt
 	morphine = maxf(0.0, morphine - dt / 600.0)
 	sedation = maxf(0.0, sedation - dt / 180.0)
+	drugs.step(dt)
+	if drugs.effect("naloxone") > 0.15:
+		morphine = maxf(0.0, morphine - drugs.effect("naloxone") * dt * 0.25)
+		sedation = maxf(0.0, sedation - drugs.effect("naloxone") * dt * 0.25)
+		_doses.clear()
+	body.epi = drugs.effect("epinephrine")
+	body.atropine = drugs.effect("atropine")
+	body.amiodarone = drugs.effect("amiodarone")
+	body.ketamine = drugs.effect("ketamine")
+	if icp_bleed > 0.0:
+		body.icp = minf(1.0, body.icp + icp_bleed * dt)
+	var holes_l := open_holes_side("l")
+	var holes_r := open_holes_side("r")
 	var holes := open_holes()
+	if holes_l > 0:
+		body.lung_l = maxf(0.1, body.lung_l - BREATH_LOSS * holes_l * dt)
+		body.tension_l = minf(1.0, body.tension_l + 0.008 * holes_l * dt)
+	if holes_r > 0:
+		body.lung_r = maxf(0.1, body.lung_r - BREATH_LOSS * holes_r * dt)
+		body.tension_r = minf(1.0, body.tension_r + 0.008 * holes_r * dt)
 	if holes > 0:
 		breath = maxf(0.0, breath - BREATH_LOSS * holes * dt)
-		body.tension = minf(1.0, body.tension + 0.008 * holes * dt)
-	elif airway_obstructed:
+	elif airway_obstructed and not npa:
 		breath = maxf(0.15, breath - 0.035 * dt)
 	else:
 		breath = minf(1.0, breath + BREATH_BACK * dt)
@@ -343,12 +374,13 @@ func step(dt: float) -> void:
 	breath = minf(breath, 1.0 - bruised_lung * 0.55)
 	body.adrenaline = adrenaline
 	body.compressing = not action.is_empty() and action.get("what", "") == "compressions"
+	var eff_opioid := clampf(maxf(morphine, drugs.opioid_load()), 0.0, 1.0)
 	var left := dt
 	while left > 0.0: # short steps, so that a long one does not overshoot
 		var piece := minf(0.25, left)
-		body.step(piece, breath, pain, morphine)
+		body.step(piece, breath, pain, eff_opioid)
 		left -= piece
-	var target_alert := clampf(body.brain - sedation * 0.45, 0.0, 1.0)
+	var target_alert := clampf(body.brain - sedation * 0.45 - drugs.resp_depression() * 0.35 - drugs.effect("ketamine") * 0.15, 0.0, 1.0)
 	if body.arrested or time < out_until:
 		target_alert = minf(target_alert, 0.25)
 	var alert_tau := 2.5 if target_alert < alertness else 8.0
@@ -365,9 +397,63 @@ func step(dt: float) -> void:
 		if float(action["left"]) <= 0.0:
 			_finish()
 
+## Coagulation multiplier from temperature, pH, hemodilution, and TXA (lethal triad).
+func coag_factor() -> float:
+	var hypotherm := 1.0 - maxf(0.0, 36.5 - body.temp_c) * 0.18
+	var acidosis := 1.0 - maxf(0.0, 7.30 - body.ph) * 1.8
+	var dilution := clampf(body.volume / body.full, 0.4, 1.0)
+	var txa_boost := 1.8 if drugs.effect("txa") > 0.15 else 1.0
+	return clampf(hypotherm * acidosis * dilution * txa_boost, 0.15, 2.0)
+
 ## Holes in his lungs that let air in: neither sealed nor repaired.
 func open_holes() -> int:
 	return wounds.filter(func(w: Dictionary) -> bool: return ("lung" in w["organs"] or "airway" in w["organs"]) and not w["sealed"] and not repaired(w)).size()
+
+func open_holes_side(side: String) -> int:
+	return wounds.filter(func(w: Dictionary) -> bool:
+		return "lung" in w["organs"] and not w["sealed"] and not repaired(w) and String(w.get("lung_side", "l")) == side).size()
+
+func give_drug(id: String, dose: float = 1.0) -> String:
+	if dead:
+		return "Casualty is dead."
+	if id == "morphine":
+		_dose()
+		return "Gave Morphine."
+	drugs.give(id, dose)
+	if id in ["ketamine", "fentanyl"]:
+		pain *= 0.25
+	if id == "fentanyl" and drugs.opioid_load() > 1.05:
+		sedation = minf(1.0, sedation + 0.45)
+	return "Gave %s." % String(MedPharmacology.SPECS.get(id, {}).get("name", id))
+
+func release_tourniquet(w: Dictionary) -> String:
+	if not w.get("tied", false):
+		return "No tourniquet on this wound."
+	var dur := float(w.get("tq_time", 0.0))
+	w["tied"] = false
+	w["tq_time"] = 0.0
+	if dur > 120.0:
+		# Reperfusion washout: transient lactate & hypotension dip
+		var wash := clampf((dur - 120.0) / 300.0, 0.1, 1.0)
+		body.lactate = minf(18.0, body.lactate + wash * 2.5)
+		body.mean = maxf(25.0, body.mean - wash * 14.0)
+		return "Tourniquet released (reperfusion washout)."
+	return "Tourniquet released."
+
+func check_avpu(vitals: MedVitals) -> String:
+	var m := MedVitals.mind_of(self, vitals.mind)
+	match m:
+		MedVitals.Mind.DEAD:
+			return "AVPU: Dead — no pulse, no response."
+		MedVitals.Mind.UNRESPONSIVE:
+			return "AVPU: U (Unresponsive) — no reaction to sternal rub."
+		MedVitals.Mind.PAIN_ONLY:
+			events.append(["hurt", 0.7])
+			return "AVPU: P (Pain) — groans and winces on sternal rub."
+		MedVitals.Mind.CONFUSED:
+			return "AVPU: V (Confused) — \"%s\"" % vitals.words(self)
+		_:
+			return "AVPU: A (Alert) — responds clearly."
 
 func _finish() -> void:
 	var w: Dictionary = action["wound"]
@@ -383,7 +469,8 @@ func _finish() -> void:
 		"pack": w["packed"] = true
 		"decompress":
 			body.tamponade = maxf(0.0, body.tamponade - 0.85)
-			body.tension = 0.0
+			body.tension_l = 0.0
+			body.tension_r = 0.0
 		"compressions":
 			body.compressing = false
 		_:
@@ -399,6 +486,7 @@ func _finish() -> void:
 func _dose() -> void:
 	_doses = _doses.filter(func(t: float) -> bool: return time - t < DOSE_APART_SEC)
 	_doses.append(time)
+	drugs.give("morphine", 1.0)
 	morphine = 1.0
 	pain = 0.0
 	shock *= 0.35
@@ -570,6 +658,9 @@ func clear() -> void:
 	alertness = 1.0
 	sedation = 0.0
 	airway_obstructed = false
+	npa = false
+	icp_bleed = 0.0
+	drugs.reset()
 	dead = false
 
 ## Every organ, bone or vessel any wound reached, as "kind:part".

@@ -577,6 +577,54 @@ func _cardiac() -> void:
 	eu.reset()
 	_check(eu.hit_timer == 0.0 and eu.stumble == Vector3.ZERO, "EuphoriaEngine reset clears stumble and hit timer")
 
+	# 16. Pharmacology suite & physiological gaps
+	var pc := MedCasualty.new(2)
+	pc.pain = 0.9
+	pc.give_drug("ketamine", 1.0)
+	_run(pc, 15.0)
+	_check(pc.drugs.effect("ketamine") > 0.4 and pc.perceived_pain() < 0.45 and pc.drugs.resp_depression() == 0.0, "ketamine provides analgesia without opioid respiratory depression")
+	pc.give_drug("fentanyl", 1.0)
+	_run(pc, 15.0)
+	var op_before := pc.drugs.opioid_load()
+	pc.give_drug("naloxone", 1.0)
+	_run(pc, 12.0)
+	_check(op_before > 0.5 and pc.drugs.opioid_load() < op_before * 0.5, "naloxone reverses opioid load")
+	pc.give_drug("txa", 1.0)
+	_run(pc, 15.0)
+	_check(pc.coag_factor() > 1.2, "TXA boosts coagulation factor")
+	var cold_c := MedCasualty.new(2)
+	cold_c.body.temp_c = 34.0
+	cold_c.body.ph = 7.15
+	_check(cold_c.coag_factor() < 0.5, "hypothermia + acidosis impairs coagulation (lethal triad)")
+	var wb_c := MedCasualty.new(2)
+	wb_c.body.bleed(1.5, "artery")
+	wb_c.body.infuse(0.5)
+	var hb_diluted := wb_c.body.haemoglobin()
+	var red_before := wb_c.body.red
+	wb_c.body.infuse_whole_blood(1.0)
+	_check(wb_c.body.haemoglobin() > hb_diluted and wb_c.body.red > red_before, "whole blood restores red cells and raises Hb")
+	var df_c := MedCasualty.new(2)
+	df_c.body.arrested = true
+	df_c.body.rhythm = MedPhysiology.Rhythm.VF
+	df_c.give_drug("amiodarone", 1.0)
+	_run(df_c, 15.0)
+	var df_res := df_c.body.defib()
+	_check(not df_c.body.arrested and "converted" in df_res, "defibrillation converts VF arrest")
+	var icp_c := MedCasualty.new(2)
+	icp_c.body.icp = 0.85
+	_run(icp_c, 5.0)
+	_check(icp_c.body.mean > 105.0 and icp_c.body.heart < 70.0, "high ICP triggers Cushing reflex (hypertension + bradycardia)")
+	var lung_c := MedCasualty.new(2)
+	lung_c.add_path([{"part": "upper_torso", "deposit_j": 200.0, "depth": 0.1, "bone": false, "cut": false, "organs": ["lung"], "side": "l", "exit": false}])
+	_run(lung_c, 10.0)
+	_check(lung_c.body.tension_l > 0.05 and lung_c.body.tension_r == 0.0, "unilateral left lung hole builds left tension without right tension")
+	var tq_c := MedCasualty.new(2)
+	var tq_w := {"part": "thigh_r", "deposit_j": 200.0, "depth": 0.1, "bone": false, "cut": true, "organs": [], "exit": false, "injuries": [], "bleed": 0.002, "dressed": false, "tied": true, "packed": false, "clamped": false, "sealed": false, "done": [], "clot": 0.0, "lost": 0.0, "tq_time": 200.0}
+	tq_c.wounds.append(tq_w)
+	var lac_before := tq_c.body.lactate
+	var rel_msg := tq_c.release_tourniquet(tq_w)
+	_check("reperfusion" in rel_msg and tq_c.body.lactate > lac_before, "prolonged tourniquet release causes reperfusion lactate washout")
+
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
 	var at: PackedVector3Array = _poses()[0]

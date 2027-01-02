@@ -111,6 +111,37 @@ func _ready() -> void:
 		["Spine (para)", func() -> void:
 			casualty.plegia = "para"
 			action_taken.emit("Debug: triggered paraplegia.")],
+		["Whole Blood", func() -> void:
+			casualty.body.infuse_whole_blood(0.5)
+			action_taken.emit("Debug: infused 0.5 L whole blood.")],
+		["Defib Shock", func() -> void:
+			action_taken.emit("Debug: " + casualty.body.defib())],
+		["NPA Airway", func() -> void:
+			casualty.npa = not casualty.npa
+			action_taken.emit("Debug: NPA airway %s." % ("placed" if casualty.npa else "removed"))],
+		["O2 100%", func() -> void:
+			casualty.body.fio2 = 1.0 if casualty.body.fio2 < 0.5 else 0.21
+			action_taken.emit("Debug: FiO2 %.0f%%." % (casualty.body.fio2 * 100.0))],
+		["+TBI / ICP", func() -> void:
+			casualty.icp_bleed = 0.012
+			casualty.body.icp = minf(1.0, casualty.body.icp + 0.55)
+			action_taken.emit("Debug: ICP %.0f%% (Cushing)." % (casualty.body.icp * 100.0))],
+		["Sternal Rub", func() -> void:
+			action_taken.emit(casualty.check_avpu(vitals))],
+		["Epinephrine", func() -> void:
+			action_taken.emit("Debug: " + casualty.give_drug("epinephrine"))],
+		["TXA", func() -> void:
+			action_taken.emit("Debug: " + casualty.give_drug("txa"))],
+		["Ketamine", func() -> void:
+			action_taken.emit("Debug: " + casualty.give_drug("ketamine"))],
+		["Fentanyl", func() -> void:
+			action_taken.emit("Debug: " + casualty.give_drug("fentanyl"))],
+		["Naloxone", func() -> void:
+			action_taken.emit("Debug: " + casualty.give_drug("naloxone"))],
+		["Amiodarone", func() -> void:
+			action_taken.emit("Debug: " + casualty.give_drug("amiodarone"))],
+		["Atropine", func() -> void:
+			action_taken.emit("Debug: " + casualty.give_drug("atropine"))],
 		["Clear pain", func() -> void:
 			casualty.shock = 0.0
 			casualty.pain = 0.0
@@ -157,7 +188,7 @@ func refresh() -> void:
 	var mind_names := ["ALERT", "CONFUSED", "PAIN", "UNRESP", "DEAD"]
 	var mind_s: String = mind_names[clampi(MedVitals.mind_of(casualty), 0, 4)]
 	var arrest_str := "YES (CPR %.1fs)" % b.cpr_time if b.arrested else "No"
-	var eff_lung := clampf(casualty.breath * (1.0 - b.tension * 0.75), 0.0, 1.0)
+	var eff_lung := clampf(0.5 * (b.lung_l * (1.0 - b.tension_l * 0.75) + b.lung_r * (1.0 - b.tension_r * 0.75)) * casualty.breath, 0.0, 1.0)
 	var load_sup := MedVitals.load_support(casualty)
 	var plegia_s := casualty.plegia if casualty.plegia != "" else "none"
 	if view != null:
@@ -174,10 +205,12 @@ func refresh() -> void:
 		"Art: %.2fL  Ven: %.2fL  Mic: %.2fL" % [b.arterial, b.venous, b.micro],
 		"Vol: %.2f/%.2fL  Red: %.2fL  Hb: %.1f" % [b.volume, b.full, b.red, b.haemoglobin()],
 		"Rhythm: %s  HR: %d  SV: %.0fmL  CO: %.2fL/m" % [r_name, roundi(b.heart), b.stroke, b.output],
-		"MAP: %.0f (%d/%d)  Drive: %.0f%%" % [b.mean, roundi(b.systolic), roundi(b.diastolic), b.drive * 100.0],
-		"HeartDmg: %.0f%%  Tamp: %.0f%%  Tens: %.0f%%" % [b.heart_damage * 100.0, b.tamponade * 100.0, b.tension * 100.0],
-		"RR: %.0f  SpO2: %.0f%%  VenO2: %.0f%%  EffLung: %.0f%%" % [b.breaths, b.saturation * 100.0, b.venous_o2 * 100.0, eff_lung * 100.0],
-		"Brain: %.2f  Injury: %.0f%%  Debt: %.2fL  Cap: %.0f%%" % [b.brain, b.injury * 100.0, b.debt, b.capacity() * 100.0],
+		"MAP: %.0f (%d/%d)  Drive: %.0f%%  ICP: %.0f%%" % [b.mean, roundi(b.systolic), roundi(b.diastolic), b.drive * 100.0, b.icp * 100.0],
+		"HeartDmg: %.0f%%  Tamp: %.0f%%  Tens(L/R): %.0f/%.0f%%" % [b.heart_damage * 100.0, b.tamponade * 100.0, b.tension_l * 100.0, b.tension_r * 100.0],
+		"RR: %.0f  SpO2: %.0f%%  FiO2: %.0f%%  EffLung: %.0f%%" % [b.breaths, b.saturation * 100.0, b.fio2 * 100.0, eff_lung * 100.0],
+		"pH: %.2f  PaCO2: %.0f  Lac: %.1f  Temp: %.1fC" % [b.ph, b.paco2, b.lactate, b.temp_c],
+		"Brain: %.2f  Injury: %.0f%%  Coag: %.2fx  NPA: %s" % [b.brain, b.injury * 100.0, casualty.coag_factor(), "YES" if casualty.npa else "no"],
 		"Adren: %.0f%%  PercPain: %.2f  Supp: %.0f%%" % [casualty.adrenaline * 100.0, casualty.perceived_pain(), casualty.suppressed * 100.0],
+		"Drugs: %s" % casualty.drugs.summary(),
 		"Shock: %.2f  Pain: %.2f  Morph: %.2f  Breath: %.2f" % [casualty.shock, casualty.pain, casualty.morphine, casualty.breath],
 	])

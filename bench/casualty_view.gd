@@ -61,8 +61,17 @@ func setup_man(p_man: Rifleman, p_casualty: MedCasualty, p_vitals: MedVitals) ->
 ## Puts the drawn body where the bones are.
 func _draw_body() -> void:
 	var frames := anatomy_frames()
+	var br := 0.0
+	if breath_fx and casualty != null and not casualty.dead and not casualty.body.arrested and vitals != null and vitals.breaths >= 1.0:
+		if motion != null:
+			br = motion.breath_in
+		else:
+			br = maxf(0.0, sin(_clock * TAU * vitals.breaths / 60.0))
 	for name in _body:
-		(_body[name] as Node3D).global_transform = frames[name]
+		var t: Transform3D = frames[name]
+		if name == "chest" and br > 0.0:
+			t = t.scaled_local(Vector3(1.0 + br * 0.035, 1.0, 1.0 + br * 0.055))
+		(_body[name] as Node3D).global_transform = t
 
 ## Back on his feet, unhurt.
 func renew() -> void:
@@ -445,7 +454,7 @@ func strength() -> float:
 func _on_the_ground(delta: float, awake: bool) -> void:
 	_read_body()
 	var lie := _lying()
-	casualty.airway_obstructed = not casualty.dead and not casualty.body.arrested and vitals.mind >= MedVitals.Mind.PAIN_ONLY and lie == "back"
+	casualty.airway_obstructed = not casualty.dead and not casualty.body.arrested and not casualty.npa and vitals.mind >= MedVitals.Mind.PAIN_ONLY and lie == "back"
 	var sore := _sore()
 	_sore_now = sore
 	var zone := "" if sore.is_empty() else MedCasualty.zone(sore["part"])
