@@ -23,7 +23,7 @@ const CLOT_SEC: float = 300.0 ## assumption: how long a small wound takes to sto
 const PART_BLEEDS: Dictionary = {"neck": 1.8, "lower_torso": 1.1, "groin": 1.3, "thigh_l": 1.2, "thigh_r": 1.2,
 	"forearm_l": 0.8, "forearm_r": 0.8, "hand_l": 0.4, "hand_r": 0.4, "foot_l": 0.4, "foot_r": 0.4}
 const SHOCK: Dictionary = {"head": 0.9, "torso": 0.55, "arm": 0.22, "leg": 0.32}
-const CARE_SEC: Dictionary = {"bandage": 4.0, "tourniquet": 3.0, "pack": 10.0, "seal": 5.0, "morphine": 2.0, "plasma": 7.0}
+const CARE_SEC: Dictionary = {"bandage": 4.0, "tourniquet": 3.0, "pack": 10.0, "seal": 5.0, "morphine": 2.0, "plasma": 7.0, "decompress": 4.0, "compressions": 10.0}
 const BREATH_LOSS: float = 0.008 ## A second, for each unsealed hole in a lung.
 const BREATH_BACK: float = 0.02
 const BREATH_DOWN: float = 0.3
@@ -33,6 +33,7 @@ const MEDIC_SHARE: float = 0.6
 ## Surgery (SPEC.md 6.3): what each kind of damage takes, in order. The spinal cord and dead brain are never repaired.
 const REPAIRS: Dictionary = {
 	"artery": ["clamp", "suture", "release"],
+	"heart": ["suture", "stitch"],
 	"bullet": ["cut_open", "draw_out", "stitch"],
 	"liver_gut": ["cut_open", "pack_organ", "suture", "stitch"],
 	"lung": ["drain", "suture", "stitch"],
@@ -146,6 +147,9 @@ func add_path(path: Array) -> void:
 		if ("brain" in organs and float(w["deposit_j"]) > 40.0) or ("spine" in organs and w["part"] == "neck") \
 				or ("heart" in organs and luck < 0.85) or (area == "head" and luck < 0.35 * hard) or (area == "torso" and luck < 0.08 * hard):
 			_die()
+		elif "heart" in organs:
+			body.heart_damage = minf(1.0, body.heart_damage + 0.25 * hard)
+			body.tamponade = minf(1.0, body.tamponade + 0.15 * hard)
 
 ## A blow that does not break the skin: a fall, a club, blast debris, or a bullet that armour held.
 ## `energy_j` is what reaches the body. assumption: every threshold here, tuned by play.
@@ -186,6 +190,8 @@ func add_blunt(part: String, energy_j: float, from: String = "a blow") -> Dictio
 			if energy_j >= 450.0 and part == "upper_torso":
 				injuries.append("heart bruised")
 				shock += 0.4
+				body.heart_damage = minf(1.0, body.heart_damage + clampf((energy_j - 400.0) / 1200.0, 0.15, 0.55))
+				body.tamponade = minf(1.0, body.tamponade + clampf((energy_j - 500.0) / 2000.0, 0.0, 0.25))
 				if _rng.randf() < (energy_j - 450.0) / 1500.0:
 					wounds.append(w)
 					_die()
@@ -262,23 +268,37 @@ func stood_up() -> bool:
 func condition() -> int:
 	if dead:
 		return DEAD
-	if body.brain < 0.45 or shock > 1.0 or time < out_until:
+	if body.arrested or body.brain < 0.45 or shock > 1.0 or time < out_until:
 		return DOWN
 	return FIT if wounds.is_empty() else HURT
 
 func step(dt: float) -> void:
 	if dead:
 		return
-	var lost := 0.0
+	var lost_art := 0.0
+	var lost_org := 0.0
+	var lost_ven := 0.0
+	var heart_open := false
 	for w in wounds:
 		var out := flow(w)
-		lost += out
+		var v := vessel(w)
+		match v:
+			"artery": lost_art += out
+			"organ": lost_org += out
+			_: lost_ven += out
+		if "heart" in w["organs"] and not repaired(w):
+			heart_open = true
 		w["lost"] = float(w.get("lost", 0.0)) + out * dt
 		# Small bleeds clot; a fast one washes the clot away
 		if out > 0.0 and out < CLOTS_BELOW and not w["cut"]: # a cut artery does not stop by itself
 			var slow := 3.0 if kind(w) == Kind.INTERNAL else 1.0 # nothing presses on an organ
 			w["clot"] = minf(1.0, float(w.get("clot", 0.0)) + dt / (CLOT_SEC * slow) * (2.0 if w["dressed"] else 1.0))
-	body.bleed(lost * body.full * dt)
+	var lost := lost_art + lost_org + lost_ven
+	body.bleed(lost_art * body.full * dt, "artery")
+	body.bleed(lost_org * body.full * dt, "organ")
+	body.bleed(lost_ven * body.full * dt, "capillary")
+	if heart_open:
+		body.tamponade = minf(1.0, body.tamponade + 0.012 * body.push("artery") * dt)
 	for w in wounds:
 		if w.has("pool") and w["bleed"] > 0.0:
 			w["pool"] = float(w["pool"]) - flow(w) * dt
@@ -291,10 +311,12 @@ func step(dt: float) -> void:
 	var holes := open_holes()
 	if holes > 0:
 		breath = maxf(0.0, breath - BREATH_LOSS * holes * dt)
+		body.tension = minf(1.0, body.tension + 0.008 * holes * dt)
 	else:
 		breath = minf(1.0, breath + BREATH_BACK * dt)
 	bruised_lung = maxf(0.0, bruised_lung - dt / 900.0)
 	breath = minf(breath, 1.0 - bruised_lung * 0.55)
+	body.compressing = not action.is_empty() and action.get("what", "") == "compressions"
 	var left := dt
 	while left > 0.0: # short steps, so that a long one does not overshoot
 		var piece := minf(0.25, left)
@@ -304,6 +326,10 @@ func step(dt: float) -> void:
 		_die()
 		return
 	if not action.is_empty():
+		if action.get("what", "") == "compressions" and not body.arrested:
+			action = {}
+			events.append(["done", "rosc"])
+			return
 		action["left"] = float(action["left"]) - dt
 		if float(action["left"]) <= 0.0:
 			_finish()
@@ -324,6 +350,11 @@ func _finish() -> void:
 		"bandage": w["dressed"] = true
 		"tourniquet": w["tied"] = true
 		"pack": w["packed"] = true
+		"decompress":
+			body.tamponade = maxf(0.0, body.tamponade - 0.85)
+			body.tension = 0.0
+		"compressions":
+			body.compressing = false
 		_:
 			(w["done"] as Array).append(what)
 			if what == "clamp":
@@ -351,6 +382,8 @@ static func repair_steps(w: Dictionary) -> Array:
 	var names: Array = []
 	if w["cut"]:
 		names.append("artery")
+	if "heart" in w["organs"]:
+		names.append("heart")
 	if _soft(w):
 		names.append("liver_gut")
 	if "lung" in w["organs"]:
@@ -448,14 +481,26 @@ func wound_for(what: String) -> Dictionary:
 			best = w
 	return best
 
-## Starts a treatment. Returns why not, or "" when it has begun. Only a medic can pack a wound.
+## Starts a treatment. Returns why not, or "" when it has begun. Only a medic can pack, give plasma, or decompress.
 func treat(what: String, medic: bool = false, on: Dictionary = {}) -> String:
 	if dead:
 		return "He is dead."
 	if not action.is_empty():
 		return "Already treating him."
-	if what in ["pack", "plasma"] and not medic:
-		return "Only a medic can pack a wound." if what == "pack" else "Only a medic can give plasma."
+	if what in ["pack", "plasma", "decompress"] and not medic:
+		if what == "pack":
+			return "Only a medic can pack a wound."
+		return "Only a medic can give plasma." if what == "plasma" else "Only a medic can decompress the chest."
+	if what == "decompress":
+		if body.tamponade <= 0.1 and body.tension <= 0.1 and open_holes() == 0:
+			return "No chest pressure to relieve."
+		action = {"what": what, "wound": {}, "left": float(CARE_SEC[what]) * MEDIC_SHARE}
+		return ""
+	if what == "compressions":
+		if not body.arrested:
+			return "His heart is still beating."
+		action = {"what": what, "wound": {}, "left": float(CARE_SEC[what])}
+		return ""
 	if what in ["morphine", "plasma"]:
 		action = {"what": what, "wound": {}, "left": float(CARE_SEC[what]) * (MEDIC_SHARE if medic else 1.0)}
 		return ""

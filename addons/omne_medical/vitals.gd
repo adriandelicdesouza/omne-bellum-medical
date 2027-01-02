@@ -11,13 +11,18 @@ var diastolic: float = 80.0
 var oxygen: float = 98.0 ## Per cent of saturation.
 var breaths: float = 14.0 ## A minute.
 var mind: Mind = Mind.ALERT
+var rhythm: MedPhysiology.Rhythm = MedPhysiology.Rhythm.SINUS
+var arrested: bool = false
+var compressing: bool = false
 
 ## What his body is doing this moment.
 static func target(c: MedCasualty) -> Dictionary:
 	if c.dead:
-		return {"heart": 0.0, "systolic": 0.0, "diastolic": 0.0, "oxygen": 0.0, "breaths": 0.0}
+		return {"heart": 0.0, "systolic": 0.0, "diastolic": 0.0, "oxygen": 0.0, "breaths": 0.0,
+			"rhythm": MedPhysiology.Rhythm.ASYSTOLE, "arrested": true, "compressing": false}
 	var b := c.body
-	return {"heart": b.heart, "systolic": b.systolic, "diastolic": b.diastolic, "oxygen": b.saturation * 100.0, "breaths": b.breaths}
+	return {"heart": b.heart, "systolic": b.systolic, "diastolic": b.diastolic, "oxygen": b.saturation * 100.0,
+		"breaths": b.breaths, "rhythm": b.rhythm, "arrested": b.arrested, "compressing": b.compressing}
 
 func step(c: MedCasualty, dt: float) -> void:
 	var to := target(c)
@@ -29,12 +34,15 @@ func step(c: MedCasualty, dt: float) -> void:
 	diastolic = lerpf(diastolic, to["diastolic"], ease)
 	oxygen = lerpf(oxygen, to["oxygen"], ease)
 	breaths = lerpf(breaths, to["breaths"], ease)
+	rhythm = to["rhythm"]
+	arrested = to["arrested"]
+	compressing = to["compressing"]
 	mind = mind_of(c)
 
 static func mind_of(c: MedCasualty) -> Mind:
 	if c.dead:
 		return Mind.DEAD
-	if c.condition() == MedCasualty.DOWN:
+	if c.body.arrested or c.condition() == MedCasualty.DOWN:
 		return Mind.UNRESPONSIVE
 	if c.body.brain < 0.65:
 		return Mind.PAIN_ONLY
@@ -49,11 +57,16 @@ func reset() -> void:
 	oxygen = 98.0
 	breaths = 14.0
 	mind = Mind.ALERT
+	rhythm = MedPhysiology.Rhythm.SINUS
+	arrested = false
+	compressing = false
 
 ## What he says or does, for the record beside him.
 func words(c: MedCasualty) -> String:
 	if mind == Mind.DEAD:
 		return "No pulse."
+	if c.body.arrested:
+		return "No pulse, not breathing."
 	if mind == Mind.UNRESPONSIVE:
 		return "Does not answer."
 	if mind == Mind.PAIN_ONLY:

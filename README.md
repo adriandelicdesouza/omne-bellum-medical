@@ -5,11 +5,12 @@ The design is in [SPEC.md](SPEC.md).
 
 ## Where it stands
 
-Version 0.6.3: wounds tracked layer by layer through a body built over the skeleton; blunt trauma; armour by era;
+Version 1.0.0: wounds tracked layer by layer through a body built over the skeleton; blunt trauma; armour by era;
 a body with weight that falls, and gets up by its own will, balance and strength, with movements a small neural net
-learned by practice ([docs/getting_up.md](docs/getting_up.md)); a simulated circulation and breathing
-([docs/physiology.md](docs/physiology.md)); a patient monitor; treatment and surgery done with the mouse. The game
-does not use the addon yet.
+learned by practice ([docs/getting_up.md](docs/getting_up.md)); a simulated circulation across arterial, venous and
+microvascular compartments with cardiac tamponade, tension pneumothorax, arrhythmias, arrest and CPR
+([docs/physiology.md](docs/physiology.md)); a patient monitor and live debug inspector (`F3` or `Debug`); treatment and
+surgery done with the mouse. The game does not use the addon yet.
 
 ## Run it
 
@@ -20,10 +21,11 @@ Open the folder in Godot 4.8 and press F5. Pick what is in your hand from the ba
 | Rifle | Shoots him from where you look |
 | Check | A wound, to hear what it is |
 | Bandage, Tourniquet, Pack, Chest seal | The wound to treat |
+| Decompress, CPR | His chest, to relieve pressure (medic) or give chest compressions |
 | Morphine, Plasma | Him. A second dose of morphine too soon stops his breathing for a while, a third kills |
 | Surgery | A wound, to open it close up. Take an instrument from the tray and use it on the wound |
 | Blunt blow | Him. The force is picked in the second row, as is the armour he wears |
-| Blood (button) | Nothing to click on him: shows or hides the blood |
+| Blood, Debug (buttons) | Toggle blood/gore or the live physiological debug inspector (`F3`) |
 
 Right drag walks round him, the wheel goes nearer and further, Space stops time.
 

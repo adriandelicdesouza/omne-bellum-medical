@@ -128,6 +128,7 @@ func _init() -> void:
 	_check(sore.dead, "a third quick dose kills")
 
 	_circulation()
+	_cardiac()
 
 	# A whole operation by hand on the field: a torn thigh artery, with the pointer
 	var table := _shot_in("thigh_l", true, [])
@@ -339,6 +340,81 @@ func _circulation() -> void:
 		c.body.step(0.1, 1.0, 0.0, 0.0)
 	var low := c.flow(c.wounds[0])
 	_check(low < full * 0.85 and low > 0.0, "the same wound bleeds more slowly when his pressure is down (%d then %d mL a minute)" % [full * 300000.0, low * 300000.0])
+
+## Cardiac compartments, tamponade, tension, arrest, CPR, arrhythmias, and heart repair.
+func _cardiac() -> void:
+	# 1. Split compartments: arterial bleed drains arterial, plasma infuses into venous
+	var comp := MedPhysiology.new()
+	var art0 := comp.arterial
+	var ven0 := comp.venous
+	comp.bleed(0.3, "artery")
+	_check(comp.arterial < art0 - 0.2 and absf(comp.venous - ven0) < 0.05, "arterial bleed draws from the arterial compartment")
+	var ven1 := comp.venous
+	comp.infuse(0.25)
+	_check(comp.venous > ven1 + 0.2 and absf(comp.arterial + comp.venous + comp.micro - comp.volume) < 0.001, "plasma infuses into the venous compartment and compartments sum to volume")
+
+	# 2. Heart contusion lowers contractility and triggers VT
+	var bruise := MedCasualty.new(2)
+	bruise.add_blunt("upper_torso", 700.0)
+	if not bruise.dead:
+		_run(bruise, 5.0)
+		_check(bruise.body.heart_damage > 0.1 and bruise.body.stroke < MedPhysiology.STROKE_REST * 0.9, "blunt heart contusion reduces stroke volume")
+
+	# 3. Tamponade narrows pulse pressure and drops output; decompression relieves it
+	var tamp := MedCasualty.new(2)
+	tamp.body.tamponade = 0.65
+	_run(tamp, 20.0)
+	var pulse_p := tamp.body.systolic - tamp.body.diastolic
+	_check(pulse_p < 25.0 and tamp.body.output < 4.2, "tamponade narrows pulse pressure and drops cardiac output (%d/%d, %.1f L/min)" % [tamp.body.systolic, tamp.body.diastolic, tamp.body.output])
+	_check(tamp.treat("decompress", false) != "", "a rifleman cannot decompress the chest")
+	_check(tamp.treat("decompress", true) == "", "a medic can decompress the chest")
+	_run(tamp, 2.5)
+	_check(tamp.body.tamponade < 0.1 and tamp.body.output > 4.5, "needle decompression relieves tamponade and restores output")
+
+	# 4. Tension pneumothorax builds from an unsealed lung hole and impedes venous return
+	var tens := _shot_in("upper_torso", false, ["lung"])
+	tens.treat("bandage")
+	_run(tens, 60.0)
+	_check(tens.body.tension > 0.3, "an unsealed chest hole builds tension pneumothorax")
+	tens.treat("seal", true)
+	_run(tens, 3.5)
+	tens.treat("decompress", true)
+	_run(tens, 2.5)
+	_check(tens.body.tension == 0.0, "chest seal + decompression clears tension pneumothorax")
+
+	# 5. Cardiac arrest, PEA/VF, CPR compressions, and ROSC
+	var arrest := MedCasualty.new(2)
+	arrest.body.tension = 0.92
+	_run(arrest, 3.0)
+	_check(arrest.body.arrested and not arrest.dead and arrest.condition() == MedCasualty.DOWN, "severe tension causes cardiac arrest without instant death")
+	_check(arrest.body.rhythm == MedPhysiology.Rhythm.PEA, "obstructive arrest presents as PEA")
+	var vit := MedVitals.new()
+	vit.step(arrest, 1.0)
+	_check(vit.arrested and vit.words(arrest) == "No pulse, not breathing.", "vitals report arrest")
+	_check(PatientMonitor.ecg(0.25, MedPhysiology.Rhythm.ASYSTOLE) == 0.0, "asystole ECG is flat")
+	_check(absf(PatientMonitor.ecg(0.25, MedPhysiology.Rhythm.VF, 0.3)) > 0.01, "VF ECG is non-flat chaotic activity")
+	# Decompress first, then give CPR to achieve ROSC
+	arrest.treat("decompress", true)
+	_run(arrest, 2.5)
+	_check(arrest.treat("compressions") == "", "compressions can be started on an arrested casualty")
+	_run(arrest, 6.0)
+	_check(not arrest.body.arrested and arrest.body.output > 2.0, "compressions after relieving tension restore spontaneous circulation (ROSC)")
+
+	# 6. Heart wound surgical repair
+	var hw := _shot_in("upper_torso", false, ["heart"])
+	_check(not hw.dead and MedCasualty.repair_steps(hw.wounds[0]) == ["suture", "stitch"], "a penetrating heart wound takes suture and stitch")
+	for step in ["suture", "stitch"]:
+		_check(hw.operate(step) == "", "%s the heart" % step)
+		_run(hw, float(MedCasualty.STEP_SEC[step]) + 0.1)
+	_check(MedCasualty.repaired(hw.wounds[0]) and hw.bleeding() == 0.0, "suturing and stitching the heart stops bleeding")
+
+	# 7. Debug inspector panel
+	var dbg := DebugPanel.new()
+	dbg.casualty = tamp
+	dbg.vitals = vit
+	dbg.refresh()
+	_check(dbg._readout.text.contains("Art:") and dbg._readout.text.contains("Rhythm:") and dbg._readout.text.contains("Tamp:"), "debug inspector formats compartment, rhythm, and tamponade metrics")
+	dbg.free()
 
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:

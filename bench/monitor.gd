@@ -42,8 +42,20 @@ static func _tone(hz: float, seconds: float) -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
-## One heart beat, `at` from 0 to 1: the little P wave, the sharp QRS and the T wave.
-static func ecg(at: float) -> float:
+const RHYTHM_NAMES: Array[String] = ["SINUS", "TACHY", "BRADY", "VT", "VF", "PEA", "ASYSTOLE"]
+
+## One heart beat, `at` from 0 to 1: the little P wave, the sharp QRS and the T wave, or arrhythmia.
+static func ecg(at: float, rhythm: int = MedPhysiology.Rhythm.SINUS, clock: float = 0.0) -> float:
+	match rhythm:
+		MedPhysiology.Rhythm.VT:
+			return 0.65 * sin(at * TAU) + 0.25 * sin(at * TAU * 2.0) - 0.15 * cos(at * TAU * 3.0)
+		MedPhysiology.Rhythm.VF:
+			return 0.28 * sin(clock * 31.0) + 0.22 * sin(clock * 47.0) + 0.14 * sin(clock * 73.0)
+		MedPhysiology.Rhythm.PEA:
+			var wide := func(middle: float, wide_w: float, high: float) -> float: return high * exp(-pow((at - middle) / wide_w, 2.0))
+			return wide.call(0.26, 0.032, 0.55) + wide.call(0.32, 0.035, -0.25)
+		MedPhysiology.Rhythm.ASYSTOLE:
+			return 0.0
 	var bump := func(middle: float, wide: float, high: float) -> float: return high * exp(-pow((at - middle) / wide, 2.0))
 	return bump.call(0.12, 0.035, 0.13) + bump.call(0.235, 0.012, -0.18) + bump.call(0.26, 0.012, 1.0) + bump.call(0.29, 0.014, -0.28) + bump.call(0.52, 0.06, 0.26)
 
@@ -53,19 +65,24 @@ func advance(delta: float) -> void:
 	while _since >= 0.02:
 		_since -= 0.02
 		var before := _beat
-		_beat += vitals.heart / 60.0 * 0.02
+		var rate := vitals.heart if not (vitals.arrested and vitals.compressing) else maxf(vitals.heart, 100.0)
+		_beat += rate / 60.0 * 0.02
 		if _beat >= 1.0:
 			_beat = fmod(_beat, 1.0)
-		if before < 0.26 and _beat >= 0.26 and sound and vitals.heart > 1.0 and is_visible_in_tree():
+		var has_pulse := not vitals.arrested or vitals.compressing
+		if before < 0.26 and _beat >= 0.26 and sound and vitals.heart > 1.0 and has_pulse and is_visible_in_tree():
 			_player.stream = _tone(440.0 + maxf(0.0, vitals.oxygen - 70.0) * 16.0, 0.07)
 			_player.play()
 		_breath = fmod(_breath + vitals.breaths / 60.0 * 0.02, 1.0)
-		var strength := clampf(vitals.systolic / 120.0, 0.0, 1.0)
-		_traces[0][_head] = ecg(_beat) if vitals.heart > 1.0 else 0.0
-		_traces[1][_head] = (exp(-pow((_beat - 0.45) / 0.12, 2.0)) + 0.3 * exp(-pow((_beat - 0.72) / 0.09, 2.0))) * strength if vitals.heart > 1.0 else 0.0
+		var strength := clampf(vitals.systolic / 120.0, 0.0, 1.0) if has_pulse else 0.0
+		var e := ecg(_beat, vitals.rhythm, _clock)
+		if vitals.arrested and vitals.compressing:
+			e += 0.22 * sin(_beat * TAU) # CPR motion artifact on ECG
+		_traces[0][_head] = e
+		_traces[1][_head] = (exp(-pow((_beat - 0.45) / 0.12, 2.0)) + 0.3 * exp(-pow((_beat - 0.72) / 0.09, 2.0))) * strength if (has_pulse and rate > 1.0) else 0.0
 		_traces[2][_head] = sin(_breath * TAU) * 0.5 + 0.5 if vitals.breaths > 1.0 else 0.0
 		_head = (_head + 1) % POINTS
-	if vitals.mind == MedVitals.Mind.DEAD and sound and not _player.playing and is_visible_in_tree():
+	if (vitals.mind == MedVitals.Mind.DEAD or (vitals.arrested and not vitals.compressing)) and sound and not _player.playing and is_visible_in_tree():
 		_player.stream = _tone(520.0, 1.0)
 		_player.play()
 	queue_redraw()
@@ -76,7 +93,8 @@ func _draw() -> void:
 	var font := get_theme_default_font()
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.03, 0.05, 0.05, 0.94))
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.35, 0.37, 0.30), false, 3.0)
-	var rows := [["ECG", GREEN, "%d" % roundi(vitals.heart), "pulse /min", vitals.heart < 50.0 or vitals.heart > 125.0],
+	var r_name: String = "CPR" if (vitals.arrested and vitals.compressing) else RHYTHM_NAMES[clampi(vitals.rhythm, 0, RHYTHM_NAMES.size() - 1)]
+	var rows := [["ECG  %s" % r_name, GREEN, "%d" % roundi(vitals.heart), "pulse /min", vitals.arrested or vitals.heart < 50.0 or vitals.heart > 125.0],
 		["SpO2", CYAN, "%d%%" % roundi(vitals.oxygen), "oxygen", vitals.oxygen < 90.0],
 		["RESP", YELLOW, "%d" % roundi(vitals.breaths), "breaths /min", vitals.breaths < 8.0 or vitals.breaths > 28.0]]
 	for r in range(rows.size()):

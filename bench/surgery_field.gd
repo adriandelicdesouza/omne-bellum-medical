@@ -228,7 +228,7 @@ func _draw() -> void:
 		return
 	var m := middle()
 	var done: Array = wound["done"]
-	var opened: bool = "cut_open" in done or wound["cut"] or "lung" in wound["organs"]
+	var opened: bool = "cut_open" in done or wound["cut"] or "lung" in wound["organs"] or "heart" in wound["organs"]
 	var closed := _step.is_empty()
 	_ellipse(m, Vector2(215, 135), SKIN)
 	if opened and not closed:
@@ -239,6 +239,8 @@ func _draw() -> void:
 	# The vessel, the bone, the organ
 	if opened and wound["cut"] and not closed:
 		draw_polyline(PackedVector2Array([m + Vector2(-145, -4), m + Vector2(-60, 8), m + Vector2(-20, 6), m + Vector2(60, -2), m + Vector2(145, 6)]), Color(0.66, 0.10, 0.09), 13.0, true)
+	if "heart" in wound["organs"] and not closed:
+		_ellipse(m + Vector2(-16, 4), Vector2(46, 36), Color(0.55, 0.06, 0.07))
 	if "lung" in wound["organs"] and not closed:
 		for i in range(3):
 			draw_line(m + Vector2(-150, -70 + i * 65), m + Vector2(150, -50 + i * 65), BONE, 14.0, true)

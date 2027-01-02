@@ -1,0 +1,113 @@
+class_name DebugPanel
+extends PanelContainer
+## Live physiology & cardiac debug inspector with quick scenario triggers for testing.
+
+signal action_taken(message: String)
+
+var casualty: MedCasualty
+var vitals: MedVitals
+var step_fn: Callable
+
+var _readout := Label.new()
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(330, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.03, 0.05, 0.05, 0.90)
+	style.border_color = Color(0.35, 0.37, 0.30)
+	style.set_border_width_all(2)
+	style.set_content_margin_all(8)
+	add_theme_stylebox_override("panel", style)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	add_child(box)
+
+	var title := Label.new()
+	title.text = "DEBUG INSPECTOR (F3)"
+	title.add_theme_font_size_override("font_size", 12)
+	title.add_theme_color_override("font_color", Color(0.95, 0.85, 0.35))
+	box.add_child(title)
+
+	_readout.add_theme_font_size_override("font_size", 11)
+	_readout.add_theme_color_override("font_color", Color(0.88, 0.92, 0.90))
+	box.add_child(_readout)
+
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	box.add_child(grid)
+
+	var buttons := [
+		["Bleed -0.5L", func() -> void:
+			casualty.body.bleed(0.5, "artery")
+			action_taken.emit("Debug: bled 0.5 L arterial.")],
+		["Infuse +0.5L", func() -> void:
+			casualty.body.infuse(0.5)
+			action_taken.emit("Debug: infused 0.5 L plasma.")],
+		["+Tamponade", func() -> void:
+			casualty.body.tamponade = minf(1.0, casualty.body.tamponade + 0.35)
+			action_taken.emit("Debug: tamponade %.0f%%." % (casualty.body.tamponade * 100.0))],
+		["+Tension", func() -> void:
+			casualty.body.tension = minf(1.0, casualty.body.tension + 0.35)
+			action_taken.emit("Debug: tension %.0f%%." % (casualty.body.tension * 100.0))],
+		["+Heart dmg", func() -> void:
+			casualty.body.heart_damage = minf(1.0, casualty.body.heart_damage + 0.35)
+			action_taken.emit("Debug: heart damage %.0f%%." % (casualty.body.heart_damage * 100.0))],
+		["Arrest (VF)", func() -> void:
+			if not casualty.dead:
+				casualty.body.arrested = true
+				casualty.body.rhythm = MedPhysiology.Rhythm.VF
+				casualty.body.heart = 0.0
+				casualty.body.output = 0.0
+				action_taken.emit("Debug: triggered VF arrest.")],
+		["Clear pain", func() -> void:
+			casualty.shock = 0.0
+			casualty.pain = 0.0
+			action_taken.emit("Debug: cleared shock and pain.")],
+		["Step +10s", func() -> void:
+			if step_fn.is_valid():
+				step_fn.call(10.0)
+			else:
+				for i in range(100):
+					casualty.step(0.1)
+					if vitals != null:
+						vitals.step(casualty, 0.1)
+			action_taken.emit("Debug: stepped +10 s.")],
+		["Reset state", func() -> void:
+			casualty.clear()
+			if vitals != null:
+				vitals.reset()
+			action_taken.emit("Debug: reset casualty.")],
+	]
+	for item in buttons:
+		var b := Button.new()
+		b.text = item[0]
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 11)
+		b.pressed.connect(func() -> void:
+			if casualty != null:
+				item[1].call()
+				refresh())
+		grid.add_child(b)
+
+func refresh() -> void:
+	if casualty == null:
+		return
+	var b := casualty.body
+	var r_name: String = PatientMonitor.RHYTHM_NAMES[clampi(b.rhythm, 0, PatientMonitor.RHYTHM_NAMES.size() - 1)]
+	var cond_names := ["FIT", "HURT", "DOWN", "DEAD"]
+	var cond: String = cond_names[clampi(casualty.condition(), 0, 3)]
+	var arrest_str := "YES (CPR %.1fs)" % b.cpr_time if b.arrested else "No"
+	_readout.text = "\n".join([
+		"Cond: %s   Arrest: %s" % [cond, arrest_str],
+		"Art: %.2fL  Ven: %.2fL  Mic: %.2fL" % [b.arterial, b.venous, b.micro],
+		"Vol: %.2f/%.2fL  Red: %.2fL  Hb: %.1f" % [b.volume, b.full, b.red, b.haemoglobin()],
+		"Rhythm: %s  HR: %d  SV: %.0fmL  CO: %.2fL/m" % [r_name, roundi(b.heart), b.stroke, b.output],
+		"MAP: %.0f (%d/%d)  Drive: %.0f%%" % [b.mean, roundi(b.systolic), roundi(b.diastolic), b.drive * 100.0],
+		"HeartDmg: %.0f%%  Tamp: %.0f%%  Tens: %.0f%%" % [b.heart_damage * 100.0, b.tamponade * 100.0, b.tension * 100.0],
+		"RR: %.0f  SpO2: %.0f%%  VenO2: %.0f%%  DO2: %.0f" % [b.breaths, b.saturation * 100.0, b.venous_o2 * 100.0, b.delivery],
+		"Brain: %.2f  Injury: %.0f%%  Debt: %.2fL  Cap: %.0f%%" % [b.brain, b.injury * 100.0, b.debt, b.capacity() * 100.0],
+		"Shock: %.2f  Pain: %.2f  Morph: %.2f  Breath: %.2f" % [casualty.shock, casualty.pain, casualty.morphine, casualty.breath],
+	])

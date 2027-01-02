@@ -9,10 +9,11 @@ const STRUCK := Color(1.0, 0.82, 0.1)
 const TRACK := Color(0.95, 0.97, 1.0)
 ## What can be in your hand: [id, button].
 const HANDS: Array = [["shoot", "Rifle"], ["check", "Check"], ["bandage", "Bandage"], ["tourniquet", "Tourniquet"], ["pack", "Pack"],
-	["seal", "Chest seal"], ["morphine", "Morphine"], ["plasma", "Plasma"], ["surgery", "Surgery"], ["strike", "Blunt blow"]]
+	["seal", "Chest seal"], ["decompress", "Decompress"], ["compressions", "CPR"], ["morphine", "Morphine"], ["plasma", "Plasma"], ["surgery", "Surgery"], ["strike", "Blunt blow"]]
 const BLOWS: Array = [["a punch, 60 J", 60.0], ["a rifle butt, 130 J", 130.0], ["a fall or debris, 300 J", 300.0], ["blast throw, 700 J", 700.0]] ## assumption
 const HINTS: Dictionary = {"strike": "Click where the blow lands.", "shoot": "Click on him to shoot.", "check": "Click a wound to look at it.", "bandage": "Click the wound to bandage it.",
 	"tourniquet": "Click the wound on an arm or leg.", "pack": "Click the wound to pack it (medic).", "seal": "Click the hole in his chest.",
+	"decompress": "Click his chest to relieve pressure (medic).", "compressions": "Click his chest to give chest compressions.",
 	"morphine": "Click him to give morphine.", "plasma": "Click him to give plasma (medic).", "surgery": "Click the wound to operate on."}
 
 var man := Rifleman.new()
@@ -21,6 +22,7 @@ var vitals := MedVitals.new()
 var view: CasualtyView
 var camera := Camera3D.new()
 var monitor := PatientMonitor.new()
+var debug_panel := DebugPanel.new()
 var field := SurgeryField.new()
 var inside_view: bool = false
 var hand: String = "shoot"
@@ -108,6 +110,20 @@ func _build_hud() -> void:
 	monitor.offset_top = 12.0
 	monitor.offset_bottom = 312.0
 
+	debug_panel.casualty = casualty
+	debug_panel.vitals = vitals
+	debug_panel.step_fn = advance
+	debug_panel.visible = false
+	debug_panel.action_taken.connect(func(msg: String) -> void:
+		last = msg
+		_write())
+	root.add_child(debug_panel)
+	debug_panel.anchor_left = 1.0
+	debug_panel.anchor_right = 1.0
+	debug_panel.offset_left = -342.0
+	debug_panel.offset_right = -12.0
+	debug_panel.offset_top = 320.0
+
 	var bar := VBoxContainer.new()
 	root.add_child(bar)
 	bar.anchor_top = 1.0
@@ -134,6 +150,11 @@ func _build_hud() -> void:
 	var who := _button(other, "Medic", func() -> void: medic = not medic, true)
 	who.button_pressed = medic
 	_button(other, "Inside view", func() -> void: set_inside(not inside_view))
+	var dbg := _button(other, "Debug", func() -> void:
+		debug_panel.visible = not debug_panel.visible
+		if debug_panel.visible:
+			debug_panel.refresh(), true)
+	dbg.button_pressed = false
 	_button(other, "Pause", func() -> void: paused = not paused, true)
 	_choice(other, ["x1", "x4", "x8"], 0, func(i: int) -> void: speed = [1.0, 4.0, 8.0][i])
 	var beep := _button(other, "Sound", func() -> void: monitor.sound = not monitor.sound, true)
@@ -221,7 +242,7 @@ func _happened() -> void:
 		match e[0]:
 			"hurt": view.wince(float(e[1]))
 			"done":
-				last = "Done."
+				last = "Pulse returned!" if e[1] == "rosc" else "Done."
 				if e[1] == "morphine" or e[1] == "plasma":
 					view.wince(0.3)
 			"died":
@@ -362,7 +383,7 @@ func use(screen: Vector2) -> void:
 	if not on_him:
 		return
 	match hand:
-		"morphine", "plasma": give(hand, {})
+		"morphine", "plasma", "decompress", "compressions": give(hand, {})
 		"strike": strike(from, dir)
 		"check":
 			last = vitals.words(casualty) if w.is_empty() else casualty.describe(BodyModel.WORDS)[casualty.wounds.find(w)]
@@ -385,9 +406,9 @@ func give(what: String, on: Dictionary) -> void:
 	if not why.is_empty():
 		last = why
 		return
-	last = "%s..." % {"bandage": "Bandaging", "tourniquet": "Tying a tourniquet", "pack": "Packing the wound", "seal": "Sealing the chest", "morphine": "Giving morphine", "plasma": "Running plasma"}[what]
+	last = "%s..." % {"bandage": "Bandaging", "tourniquet": "Tying a tourniquet", "pack": "Packing the wound", "seal": "Sealing the chest", "decompress": "Decompressing the chest", "compressions": "Giving compressions", "morphine": "Giving morphine", "plasma": "Running plasma"}[what]
 	var w: Dictionary = casualty.action["wound"]
-	if w.has("pin") and what != "morphine":
+	if w.has("pin") and not what in ["morphine", "plasma", "decompress", "compressions"]:
 		var colour: Color = {"tourniquet": Color(0.06, 0.06, 0.05), "seal": Color(0.75, 0.78, 0.70)}.get(what, Color(0.80, 0.77, 0.68))
 		view.band(view.pinned(w["pin"]), colour, 0.035 if what == "tourniquet" else 0.09)
 		if what == "tourniquet":
@@ -494,6 +515,8 @@ func _write() -> void:
 					lines.append("  " + " > ".join(run))
 		lines.append_array(["", "Right drag: walk round him.  Wheel: nearer, further."])
 	_text.text = "\n".join(lines)
+	if debug_panel.visible:
+		debug_panel.refresh()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
@@ -504,5 +527,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		turn -= event.relative.x * 0.008
 		tilt = clampf(tilt + event.relative.y * 0.006, -0.05, 1.45)
-	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_SPACE:
-		paused = not paused
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_SPACE:
+			paused = not paused
+		elif event.physical_keycode == KEY_F3:
+			debug_panel.visible = not debug_panel.visible
+			if debug_panel.visible:
+				debug_panel.refresh()
