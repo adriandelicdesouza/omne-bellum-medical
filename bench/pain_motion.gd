@@ -150,13 +150,23 @@ func step(dt: float, feel: Dictionary) -> void:
 			stiffness = 12.0 # slowly
 	effort = 0.0 if doing in ["limp", "stiff"] else clampf(pain * 1.4, 0.0, 1.0) * strength
 	_pose(feel)
-	# Breathing: uneven, caught short by pain
-	var rate: float = maxf(5.0, feel["breaths"]) / 60.0
-	_breath_phase += dt * rate * _breath_rate
-	if _breath_phase >= 1.0:
-		_breath_phase = fmod(_breath_phase, 1.0)
-		_breath_rate = _rng.randf_range(0.75, 1.3) if pain < 0.3 else _rng.randf_range(0.45, 1.7)
-	breath_in = 0.0 if feel["dead"] else pow(maxf(0.0, sin(_breath_phase * TAU)), 0.6)
+	# Breathing: uneven, caught short by pain; stops when dead, arrested, or breath FX disabled
+	var can_breathe: bool = not feel["dead"] and not bool(feel.get("arrested", false)) and float(feel["breaths"]) >= 1.0 and bool(feel.get("breath_fx", true))
+	var choking: bool = bool(feel.get("choking", false)) and not feel["dead"] and not bool(feel.get("arrested", false))
+	if not can_breathe and not choking:
+		breath_in = move_toward(breath_in, 0.0, dt * 3.0)
+	else:
+		var rate: float = maxf(5.0, float(feel["breaths"])) / 60.0
+		_breath_phase += dt * rate * _breath_rate
+		if _breath_phase >= 1.0:
+			_breath_phase = fmod(_breath_phase, 1.0)
+			_breath_rate = _rng.randf_range(0.75, 1.3) if pain < 0.3 else _rng.randf_range(0.45, 1.7)
+		var base_in := pow(maxf(0.0, sin(_breath_phase * TAU)), 0.6) if can_breathe else 0.0
+		if choking:
+			var gag := pow(maxf(0.0, sin(_time * 7.5 + sin(_time * 2.3) * 1.4)), 2.0)
+			breath_in = clampf(maxf(base_in * 0.6, gag * 0.95), 0.0, 1.2)
+		else:
+			breath_in = base_in
 	# Spasms: the worse the pain, the more often
 	_spasm_in -= dt
 	if _spasm_in <= 0.0:

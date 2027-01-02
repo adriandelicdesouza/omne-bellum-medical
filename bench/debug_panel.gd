@@ -6,9 +6,11 @@ signal action_taken(message: String)
 
 var casualty: MedCasualty
 var vitals: MedVitals
+var view: CasualtyView
 var step_fn: Callable
 
 var _readout := Label.new()
+var _fx_buttons: Dictionary = {}
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(330, 0)
@@ -33,6 +35,33 @@ func _ready() -> void:
 	_readout.add_theme_color_override("font_color", Color(0.88, 0.92, 0.90))
 	box.add_child(_readout)
 
+	var fx_row := HBoxContainer.new()
+	fx_row.add_theme_constant_override("separation", 4)
+	box.add_child(fx_row)
+	var fx_defs := [
+		["breath_fx", "Breath FX", true],
+		["debug_wheezing", "Wheezing", false],
+		["debug_choking", "Choking", false],
+	]
+	for item in fx_defs:
+		var key: String = item[0]
+		var label_txt: String = item[1]
+		var initial: bool = item[2]
+		var tb := Button.new()
+		tb.text = label_txt
+		tb.toggle_mode = true
+		tb.button_pressed = initial
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.add_theme_font_size_override("font_size", 11)
+		tb.toggled.connect(func(on: bool) -> void:
+			if view != null:
+				view.set(key, on)
+				action_taken.emit("Debug: %s %s." % [label_txt, "ON" if on else "OFF"])
+			refresh())
+		_fx_buttons[key] = tb
+		fx_row.add_child(tb)
+
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 4)
@@ -55,6 +84,10 @@ func _ready() -> void:
 		["+Heart dmg", func() -> void:
 			casualty.body.heart_damage = minf(1.0, casualty.body.heart_damage + 0.35)
 			action_taken.emit("Debug: heart damage %.0f%%." % (casualty.body.heart_damage * 100.0))],
+		["Hypoxia 55%", func() -> void:
+			casualty.body.saturation = 0.55
+			casualty.breath = minf(casualty.breath, 0.45)
+			action_taken.emit("Debug: set SpO2 55% (hypoxia).")],
 		["Arrest (VF)", func() -> void:
 			if not casualty.dead:
 				casualty.body.arrested = true
@@ -62,6 +95,9 @@ func _ready() -> void:
 				casualty.body.heart = 0.0
 				casualty.body.output = 0.0
 				action_taken.emit("Debug: triggered VF arrest.")],
+		["Spine (para)", func() -> void:
+			casualty.plegia = "para"
+			action_taken.emit("Debug: triggered paraplegia.")],
 		["Clear pain", func() -> void:
 			casualty.shock = 0.0
 			casualty.pain = 0.0
@@ -82,6 +118,9 @@ func _ready() -> void:
 			casualty.clear()
 			if vitals != null:
 				vitals.reset()
+			if view != null:
+				view.debug_choking = false
+				view.debug_wheezing = false
 			action_taken.emit("Debug: reset casualty.")],
 	]
 	for item in buttons:
@@ -102,15 +141,29 @@ func refresh() -> void:
 	var r_name: String = PatientMonitor.RHYTHM_NAMES[clampi(b.rhythm, 0, PatientMonitor.RHYTHM_NAMES.size() - 1)]
 	var cond_names := ["FIT", "HURT", "DOWN", "DEAD"]
 	var cond: String = cond_names[clampi(casualty.condition(), 0, 3)]
+	var mind_names := ["ALERT", "CONFUSED", "PAIN", "UNRESP", "DEAD"]
+	var mind_s: String = mind_names[clampi(MedVitals.mind_of(casualty), 0, 4)]
 	var arrest_str := "YES (CPR %.1fs)" % b.cpr_time if b.arrested else "No"
+	var eff_lung := clampf(casualty.breath * (1.0 - b.tension * 0.75), 0.0, 1.0)
+	var load_sup := MedVitals.load_support(casualty)
+	var plegia_s := casualty.plegia if casualty.plegia != "" else "none"
+	if view != null:
+		for key in _fx_buttons:
+			(_fx_buttons[key] as Button).set_pressed_no_signal(bool(view.get(key)))
+	var fx_s := "B:%s W:%s C:%s" % [
+		"ON" if (view == null or view.breath_fx) else "off",
+		"ON" if (view != null and view.is_wheezing()) else "off",
+		"ON" if (view != null and view.is_choking()) else "off",
+	]
 	_readout.text = "\n".join([
-		"Cond: %s   Arrest: %s" % [cond, arrest_str],
+		"Cond: %s  Mind: %s  Arrest: %s" % [cond, mind_s, arrest_str],
+		"LoadSup: %.0f%%  Plegia: %s  FX: %s" % [load_sup * 100.0, plegia_s, fx_s],
 		"Art: %.2fL  Ven: %.2fL  Mic: %.2fL" % [b.arterial, b.venous, b.micro],
 		"Vol: %.2f/%.2fL  Red: %.2fL  Hb: %.1f" % [b.volume, b.full, b.red, b.haemoglobin()],
 		"Rhythm: %s  HR: %d  SV: %.0fmL  CO: %.2fL/m" % [r_name, roundi(b.heart), b.stroke, b.output],
 		"MAP: %.0f (%d/%d)  Drive: %.0f%%" % [b.mean, roundi(b.systolic), roundi(b.diastolic), b.drive * 100.0],
 		"HeartDmg: %.0f%%  Tamp: %.0f%%  Tens: %.0f%%" % [b.heart_damage * 100.0, b.tamponade * 100.0, b.tension * 100.0],
-		"RR: %.0f  SpO2: %.0f%%  VenO2: %.0f%%  DO2: %.0f" % [b.breaths, b.saturation * 100.0, b.venous_o2 * 100.0, b.delivery],
+		"RR: %.0f  SpO2: %.0f%%  VenO2: %.0f%%  EffLung: %.0f%%" % [b.breaths, b.saturation * 100.0, b.venous_o2 * 100.0, eff_lung * 100.0],
 		"Brain: %.2f  Injury: %.0f%%  Debt: %.2fL  Cap: %.0f%%" % [b.brain, b.injury * 100.0, b.debt, b.capacity() * 100.0],
 		"Adren: %.0f%%  PercPain: %.2f  Supp: %.0f%%" % [casualty.adrenaline * 100.0, casualty.perceived_pain(), casualty.suppressed * 100.0],
 		"Shock: %.2f  Pain: %.2f  Morph: %.2f  Breath: %.2f" % [casualty.shock, casualty.pain, casualty.morphine, casualty.breath],

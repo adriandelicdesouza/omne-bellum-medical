@@ -63,6 +63,10 @@ var shock: float = 0.0
 var pain: float = 0.0
 var adrenaline: float = 0.0 ## Acute combat stress surge, 0 to 1: masks perceived pain under fire.
 var suppressed: float = 0.0 ## External suppression / being shot at, 0 to 1.
+var plegia: String = "" ## "", "para" (thoracic/lumbar cord severed), or "tetra" (cervical cord).
+var alertness: float = 1.0 ## Continuous consciousness level (0..1) with asymmetric recovery lag.
+var sedation: float = 0.0 ## Opioid/pharmacological CNS depression (0..1).
+var airway_obstructed: bool = false ## Positional supine airway obstruction when obtunded/unresponsive.
 var dead: bool = false
 var wounds: Array[Dictionary] = [] ## {part, deposit_j, depth, bone, cut, organs, exit, bleed, dressed, tied, packed, clamped, done}
 var action: Dictionary = {} ## The treatment being given: {what, wound, left}.
@@ -151,11 +155,13 @@ func add_path(path: Array) -> void:
 		shock += float(SHOCK[area]) * hard + (0.2 if w["bone"] else 0.0)
 		pain = minf(1.0, pain + 0.4 * hard + (0.25 if w["bone"] else 0.0))
 		adrenaline = minf(1.0, adrenaline + 0.55 * hard)
-		# Only catastrophic CNS destruction (brain > 40 J or cervical spine) kills instantly; heart,
-		# chest, and torso wounds keep beating and gushing blood until tamponade or exsanguination.
-		if ("brain" in organs and float(w["deposit_j"]) > 40.0) or ("spine" in organs and w["part"] == "neck"):
+		# Only catastrophic brain destruction (> 40 J) or high-energy cervical spine kills instantly;
+		# spinal cord hits cause plegia; heart, chest, and torso wounds keep beating and gushing blood.
+		if ("brain" in organs and float(w["deposit_j"]) > 40.0) or ("spine" in organs and w["part"] == "neck" and float(w["deposit_j"]) > 120.0):
 			_die()
-		elif "heart" in organs:
+		elif "spine" in organs and float(w["deposit_j"]) > 35.0:
+			plegia = "tetra" if w["part"] == "neck" else ("para" if plegia.is_empty() else plegia)
+		if not dead and "heart" in organs:
 			body.heart_damage = minf(1.0, body.heart_damage + 0.30 * hard)
 			body.tamponade = minf(1.0, body.tamponade + 0.15 * hard)
 
@@ -324,10 +330,13 @@ func step(dt: float) -> void:
 		adrenaline = maxf(0.0, adrenaline - dt / 25.0)
 	time += dt
 	morphine = maxf(0.0, morphine - dt / 600.0)
+	sedation = maxf(0.0, sedation - dt / 180.0)
 	var holes := open_holes()
 	if holes > 0:
 		breath = maxf(0.0, breath - BREATH_LOSS * holes * dt)
 		body.tension = minf(1.0, body.tension + 0.008 * holes * dt)
+	elif airway_obstructed:
+		breath = maxf(0.15, breath - 0.035 * dt)
 	else:
 		breath = minf(1.0, breath + BREATH_BACK * dt)
 	bruised_lung = maxf(0.0, bruised_lung - dt / 900.0)
@@ -339,6 +348,11 @@ func step(dt: float) -> void:
 		var piece := minf(0.25, left)
 		body.step(piece, breath, pain, morphine)
 		left -= piece
+	var target_alert := clampf(body.brain - sedation * 0.45, 0.0, 1.0)
+	if body.arrested or time < out_until:
+		target_alert = minf(target_alert, 0.25)
+	var alert_tau := 2.5 if target_alert < alertness else 8.0
+	alertness += (target_alert - alertness) * minf(1.0, dt / alert_tau)
 	if body.injury >= 1.0:
 		_die()
 		return
@@ -381,7 +395,7 @@ func _finish() -> void:
 			if repaired(w): # whatever held it in the field comes off
 				w["tied"] = false
 
-## A second dose too soon stops his breathing for a while, and a third kills.
+## A second dose too soon depresses breathing and consciousness, and a third kills.
 func _dose() -> void:
 	_doses = _doses.filter(func(t: float) -> bool: return time - t < DOSE_APART_SEC)
 	_doses.append(time)
@@ -390,7 +404,7 @@ func _dose() -> void:
 	shock *= 0.35
 	if _doses.size() == 2:
 		breath = maxf(0.05, breath - 0.3)
-		shock += 0.5
+		sedation = minf(1.0, sedation + 0.75)
 	elif _doses.size() >= 3:
 		_die()
 
@@ -552,6 +566,10 @@ func clear() -> void:
 	pain = 0.0
 	adrenaline = 0.0
 	suppressed = 0.0
+	plegia = ""
+	alertness = 1.0
+	sedation = 0.0
+	airway_obstructed = false
 	dead = false
 
 ## Every organ, bone or vessel any wound reached, as "kind:part".

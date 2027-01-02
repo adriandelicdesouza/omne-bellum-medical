@@ -20,12 +20,14 @@ var _since: float = 0.0
 var _clock: float = 0.0
 var _player := AudioStreamPlayer.new()
 
-func _ready() -> void:
-	custom_minimum_size = Vector2(330, 300)
+func _init() -> void:
 	for i in range(3):
 		var t := PackedFloat32Array()
 		t.resize(POINTS)
 		_traces.append(t)
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(330, 300)
 	add_child(_player)
 	_player.volume_db = -18.0
 
@@ -74,12 +76,18 @@ func advance(delta: float) -> void:
 			_player.stream = _tone(440.0 + maxf(0.0, vitals.oxygen - 70.0) * 16.0, 0.07)
 			_player.play()
 		_breath = fmod(_breath + vitals.breaths / 60.0 * 0.02, 1.0)
-		var strength := clampf(vitals.systolic / 120.0, 0.0, 1.0) if has_pulse else 0.0
 		var e := ecg(_beat, vitals.rhythm, _clock)
 		if vitals.arrested and vitals.compressing:
 			e += 0.22 * sin(_beat * TAU) # CPR motion artifact on ECG
 		_traces[0][_head] = e
-		_traces[1][_head] = (exp(-pow((_beat - 0.45) / 0.12, 2.0)) + 0.3 * exp(-pow((_beat - 0.72) / 0.09, 2.0))) * strength if (has_pulse and rate > 1.0) else 0.0
+		var pleth := 0.0
+		if vitals.spo2_valid and has_pulse and rate > 1.0:
+			if vitals.perfusion >= 0.35:
+				pleth = (exp(-pow((_beat - 0.45) / 0.12, 2.0)) + 0.32 * exp(-pow((_beat - 0.72) / 0.09, 2.0))) * vitals.perfusion
+			else:
+				# Low-perfusion blunted sinusoidal wave (no dicrotic notch)
+				pleth = (0.5 - 0.5 * cos(_beat * TAU)) * vitals.perfusion
+		_traces[1][_head] = pleth
 		_traces[2][_head] = sin(_breath * TAU) * 0.5 + 0.5 if vitals.breaths > 1.0 else 0.0
 		_head = (_head + 1) % POINTS
 	if (vitals.mind == MedVitals.Mind.DEAD or (vitals.arrested and not vitals.compressing)) and sound and not _player.playing and is_visible_in_tree():
@@ -94,8 +102,10 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.03, 0.05, 0.05, 0.94))
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.35, 0.37, 0.30), false, 3.0)
 	var r_name: String = "CPR" if (vitals.arrested and vitals.compressing) else RHYTHM_NAMES[clampi(vitals.rhythm, 0, RHYTHM_NAMES.size() - 1)]
+	var spo2_val := "%d%%" % roundi(vitals.oxygen) if vitals.spo2_valid else "---"
+	var spo2_sub := "PI %.0f%%" % (vitals.perfusion * 100.0) if vitals.spo2_valid else "no signal"
 	var rows := [["ECG  %s" % r_name, GREEN, "%d" % roundi(vitals.heart), "pulse /min", vitals.arrested or vitals.heart < 50.0 or vitals.heart > 125.0],
-		["SpO2", CYAN, "%d%%" % roundi(vitals.oxygen), "oxygen", vitals.oxygen < 90.0],
+		["SpO2", CYAN, spo2_val, spo2_sub, (not vitals.spo2_valid and vitals.mind != MedVitals.Mind.DEAD) or vitals.oxygen < 90.0],
 		["RESP", YELLOW, "%d" % roundi(vitals.breaths), "breaths /min", vitals.breaths < 8.0 or vitals.breaths > 28.0]]
 	for r in range(rows.size()):
 		var top := 8.0 + r * 72.0

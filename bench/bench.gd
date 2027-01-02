@@ -23,6 +23,7 @@ var view: CasualtyView
 var camera := Camera3D.new()
 var monitor := PatientMonitor.new()
 var debug_panel := DebugPanel.new()
+var breath_audio := BreathAudio.new()
 var field := SurgeryField.new()
 var inside_view: bool = false
 var hand: String = "shoot"
@@ -50,6 +51,9 @@ var _surgery := VBoxContainer.new()
 var _hands: Dictionary = {}
 var _tools: Dictionary = {}
 var _since: float = 0.0
+var _pause_btn: Button
+var _dbg_btn: Button
+var _speed_choice: OptionButton
 
 func _ready() -> void:
 	_arms = SmallArms.book()["arms"].keys()
@@ -63,6 +67,7 @@ func _ready() -> void:
 	add_child(_marks)
 	add_child(gore)
 	gore.setup(view, casualty, vitals)
+	add_child(breath_audio)
 	add_child(camera)
 	camera.fov = 45.0
 	camera.current = true
@@ -112,6 +117,7 @@ func _build_hud() -> void:
 
 	debug_panel.casualty = casualty
 	debug_panel.vitals = vitals
+	debug_panel.view = view
 	debug_panel.step_fn = advance
 	debug_panel.visible = false
 	debug_panel.action_taken.connect(func(msg: String) -> void:
@@ -145,18 +151,19 @@ func _build_hud() -> void:
 	_choice(other, BLOWS.map(func(b: Array) -> String: return b[0]), blow_index, func(i: int) -> void: blow_index = i)
 	_choice(other, ["Standing", "Kneeling", "Lying"], 0, func(i: int) -> void: set_stance([1.0, 0.5, 0.0][i]))
 	_choice(other, ["Basic", "Standard", "Elaborate"], 2, func(i: int) -> void: casualty.level = i)
+	_choice(other, ["Scenario...", "Tension Pneumo", "Airway Choke", "Severe Hypoxia", "Femoral Bleed", "Spinal (Para)"], 0, _apply_scenario)
 	var blood := _button(other, "Blood", func() -> void: show_blood(not gore.on), true)
 	blood.button_pressed = gore.on
 	var who := _button(other, "Medic", func() -> void: medic = not medic, true)
 	who.button_pressed = medic
 	_button(other, "Inside view", func() -> void: set_inside(not inside_view))
-	var dbg := _button(other, "Debug", func() -> void:
+	_dbg_btn = _button(other, "Debug", func() -> void:
 		debug_panel.visible = not debug_panel.visible
 		if debug_panel.visible:
 			debug_panel.refresh(), true)
-	dbg.button_pressed = false
-	_button(other, "Pause", func() -> void: paused = not paused, true)
-	_choice(other, ["x1", "x4", "x8"], 0, func(i: int) -> void: speed = [1.0, 4.0, 8.0][i])
+	_dbg_btn.button_pressed = false
+	_pause_btn = _button(other, "Pause", func() -> void: paused = not paused, true)
+	_speed_choice = _choice(other, ["x1", "x4", "x8"], 0, func(i: int) -> void: speed = [1.0, 4.0, 8.0][i])
 	var beep := _button(other, "Sound", func() -> void: monitor.sound = not monitor.sound, true)
 	beep.button_pressed = true
 	_button(other, "New casualty", clear)
@@ -255,6 +262,7 @@ func _process(delta: float) -> void:
 		advance(delta * speed)
 		view.live(delta)
 		monitor.advance(delta)
+		breath_audio.advance(delta, view, casualty, vitals, monitor.sound)
 	else:
 		_happened()
 	_place_marks()
@@ -304,7 +312,7 @@ func shoot(from: Vector3, dir: Vector3) -> void:
 				told.append("%d J reaches him." % roundi(face["behind_j"]))
 		last = " ".join(told) if not told.is_empty() else "It only broke the skin."
 		var hard := clampf(SmallArms.energy(_arms[arm_index], shot["speed"]) / 2000.0, 0.2, 1.0)
-		view.struck(entry, dir.normalized() * 2.4 * hard, hard)
+		view.struck(entry, dir.normalized() * (4.0 + 10.0 * hard), hard)
 		if added > 0 and shot["stopped_by"] == "":
 			_mark(view.pin(entry), 0.014)
 			if casualty.wounds[-1]["exit"]:
@@ -425,11 +433,43 @@ func clear() -> void:
 	dress(kit)
 	vitals.reset()
 	view.renew()
+	view.debug_choking = false
+	view.debug_wheezing = false
 	gore.clear()
 	field.wound = {}
 	for c in _marks.get_children():
 		c.queue_free()
 	last = "A new casualty."
+	_write()
+
+func _apply_scenario(idx: int) -> void:
+	if idx <= 0:
+		return
+	clear()
+	match idx:
+		1: # Tension Pneumo
+			var w := casualty.add_path([{"part": "upper_torso", "into": "lung", "exit": false, "energy_j": 240.0, "hole": 0.002}])
+			w["pin"] = view.pin(view.joint(SoldierView.CHEST) + Vector3(0.08, 0.04, -0.09))
+			casualty.body.tension = 0.55
+			casualty.breath = 0.55
+			last = "Scenario: Tension pneumothorax (wheezing + rising pressure)."
+		2: # Airway Choke
+			var w := casualty.add_path([{"part": "neck", "into": "airway", "exit": false, "energy_j": 95.0, "hole": 0.001}])
+			w["pin"] = view.pin(view.joint(SoldierView.NECK) + Vector3(0.0, 0.02, -0.05))
+			last = "Scenario: Airway trauma (choking + gasping)."
+		3: # Severe Hypoxia
+			casualty.body.saturation = 0.55
+			casualty.breath = 0.45
+			advance(3.0)
+			last = "Scenario: Severe hypoxia (SpO2 55% -> LOC)."
+		4: # Femoral Bleed
+			var w := casualty.add_path([{"part": "thigh_r", "into": "artery", "exit": false, "energy_j": 260.0, "hole": 0.004}])
+			w["pin"] = view.pin(view.joint(SoldierView.R_THIGH) + Vector3(0.0, -0.15, -0.06))
+			last = "Scenario: Right femoral arterial bleed."
+		5: # Spinal (Para)
+			var w := casualty.add_path([{"part": "upper_torso", "into": "spine", "exit": false, "energy_j": 190.0, "hole": 0.001}])
+			w["pin"] = view.pin(view.joint(SoldierView.CHEST) + Vector3(0.0, 0.0, 0.09))
+			last = "Scenario: Thoracic spinal cord hit (paraplegia)."
 	_write()
 
 func set_stance(stance: float) -> void:
@@ -533,7 +573,7 @@ func _write() -> void:
 					for l in w["layers"]:
 						run.append("%s %d J" % [l["name"], roundi(l["j"])])
 					lines.append("  " + " > ".join(run))
-		lines.append_array(["", "Right drag: walk round him.  Wheel: nearer, further."])
+		lines.append_array(["", "Right drag: orbit.  Wheel: zoom.  F3: debug.  Space: pause.  I: inside.  R: new.  F: reset cam.  1/2/3: speed."])
 	_text.text = "\n".join(lines)
 	if debug_panel.visible:
 		debug_panel.refresh()
@@ -548,9 +588,34 @@ func _unhandled_input(event: InputEvent) -> void:
 		turn -= event.relative.x * 0.008
 		tilt = clampf(tilt + event.relative.y * 0.006, -0.05, 1.45)
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_SPACE:
-			paused = not paused
-		elif event.physical_keycode == KEY_F3:
-			debug_panel.visible = not debug_panel.visible
-			if debug_panel.visible:
-				debug_panel.refresh()
+		match event.physical_keycode:
+			KEY_SPACE:
+				paused = not paused
+				if _pause_btn != null:
+					_pause_btn.set_pressed_no_signal(paused)
+			KEY_F3:
+				debug_panel.visible = not debug_panel.visible
+				if _dbg_btn != null:
+					_dbg_btn.set_pressed_no_signal(debug_panel.visible)
+				if debug_panel.visible:
+					debug_panel.refresh()
+			KEY_I:
+				set_inside(not inside_view)
+			KEY_R:
+				clear()
+			KEY_F:
+				turn = 0.6
+				tilt = 0.45
+				away = 3.0
+			KEY_1:
+				speed = 1.0
+				if _speed_choice != null:
+					_speed_choice.selected = 0
+			KEY_2:
+				speed = 4.0
+				if _speed_choice != null:
+					_speed_choice.selected = 1
+			KEY_3:
+				speed = 8.0
+				if _speed_choice != null:
+					_speed_choice.selected = 2

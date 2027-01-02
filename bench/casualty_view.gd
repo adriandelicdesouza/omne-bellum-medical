@@ -16,6 +16,8 @@ var seed_value: int = 0 ## For the tests and the frame sheets; 0 is never the sa
 var _heading := Vector3.FORWARD ## Which way his head lies from his hips.
 var _hand: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _hand_speed: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _stand_hand: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _stand_hand_init: bool = false
 var _dead_for: float = 0.0
 var _fallen_for: float = 0.0
 var _feel: Dictionary = {}
@@ -28,6 +30,9 @@ var _clock: float = 0.0
 var _agony: float = 0.0 ## A burst of pain that fades: a cut, a slip, a tourniquet.
 var _bands: Array = [] ## [mesh, bone, where on the bone]
 var may_rise: bool = true
+var breath_fx: bool = true ## Visual/audio breathing toggle (debugger).
+var debug_choking: bool = false ## Force choking FX in debugger.
+var debug_wheezing: bool = false ## Force wheezing FX in debugger.
 var will: Will ## Whether he tries to get up, and how.
 var net: MotorNet ## What he knows of moving his own weight.
 var rising: String: ## What he is after while he tries to get up, "" when he is not trying.
@@ -77,6 +82,7 @@ func renew() -> void:
 	_jerk = Vector3.ZERO
 	_jerk_speed = Vector3.ZERO
 	_agony = 0.0
+	_stand_hand_init = false
 	for b in _bands:
 		(b[0] as Node).queue_free()
 	_bands.clear()
@@ -138,7 +144,7 @@ func _bone(b: int) -> Transform3D:
 ## A blow: `push` in m/s at `where`.
 func struck(where: Vector3, push: Vector3, hard: float) -> void:
 	_agony = minf(1.0, _agony + 0.5 + hard * 0.3)
-	_jerk_speed += global_basis.inverse() * push * (1.2 + hard)
+	_jerk_speed += global_basis.inverse() * push * (1.6 + hard * 1.4)
 	if motion != null:
 		motion.jolt(0.5 + hard)
 		_dead_for = 0.0
@@ -152,7 +158,7 @@ func struck(where: Vector3, push: Vector3, hard: float) -> void:
 				near = d
 				nearest = name
 		var part: RigidBody3D = phys.body[nearest]
-		part.apply_impulse(push.limit_length(4.0) * (1.0 + hard), where - part.global_position)
+		part.apply_impulse(push.limit_length(18.0) * (1.2 + hard), where - part.global_position)
 
 ## Pain without a blow: the knife, a clumsy hand.
 func wince(how_much: float) -> void:
@@ -203,15 +209,16 @@ func live(delta: float) -> void:
 		return
 	_clock += delta
 	_agony = maxf(0.0, _agony - delta * 0.45 * (1.0 + casualty.morphine * 2.0))
-	_jerk_speed += (-_jerk * 140.0 - _jerk_speed * 14.0) * delta
+	_jerk_speed += (-_jerk * 110.0 - _jerk_speed * 11.0) * delta
 	_jerk += _jerk_speed * delta
-	_jerk = _jerk.limit_length(0.5)
-	var awake := vitals.mind <= MedVitals.Mind.PAIN_ONLY
-	if phys == null and (vitals.mind >= MedVitals.Mind.PAIN_ONLY or MedVitals.open_leg(casualty)):
+	_jerk = _jerk.limit_length(0.85)
+	var awake := vitals.mind <= MedVitals.Mind.CONFUSED
+	if phys == null and (vitals.mind >= MedVitals.Mind.PAIN_ONLY or casualty.condition() == MedCasualty.DOWN or MedVitals.load_support(casualty) < 0.35):
 		_fall()
 	if phys == null:
+		casualty.airway_obstructed = false
 		update_pose(delta, true)
-		_react(awake)
+		_react(awake, delta)
 	else:
 		_on_the_ground(delta, awake)
 	casualty.body.exertion = _effort()
@@ -245,36 +252,50 @@ func _sore() -> Dictionary:
 func _wound_spot(w: Dictionary) -> Vector3:
 	return pinned(w["pin"]) if w.has("pin") else joint(CHEST)
 
+func is_choking() -> bool:
+	if casualty == null or casualty.dead or casualty.body.arrested:
+		return false
+	return debug_choking or casualty.airway_obstructed or casualty.wounds.any(func(w: Dictionary) -> bool: return "airway" in w["organs"] and not MedCasualty.repaired(w))
+
+func is_wheezing() -> bool:
+	if casualty == null or casualty.dead or casualty.body.arrested:
+		return false
+	return debug_wheezing or casualty.breath < 0.72 or casualty.body.tension > 0.25 or casualty.bruised_lung > 0.3
+
 ## On his feet: what pain and blows add to the pose.
-func _react(awake: bool) -> void:
+func _react(awake: bool, delta: float = 1.0 / 60.0) -> void:
 	var pain := _pain()
 	var sick := clampf((1.0 - casualty.body.volume / casualty.body.full) * 2.5, 0.0, 1.0)
+	var load_sup := MedVitals.load_support(casualty)
 	var sore := _sore()
-	var bow := pain * 0.45 + sick * 0.25
+	var bow := pain * 0.45 + sick * 0.25 + (1.0 - load_sup) * 0.22
 	if not sore.is_empty() and MedCasualty.zone(sore["part"]) == "leg":
 		bow += pain * 0.25 # down to his leg
-	var sway := Vector3(sin(_clock * 1.3), 0.0, cos(_clock * 0.9)) * sick * 0.06
+	var sway := Vector3(sin(_clock * 1.3), 0.0, cos(_clock * 0.9)) * (sick * 0.06 + (1.0 - load_sup) * 0.04)
 	var shake := Vector3(sin(_clock * 31.0), sin(_clock * 37.0), sin(_clock * 41.0)) * (pain * 0.006 + sick * 0.004)
-	var pant := sin(_clock * TAU * vitals.breaths / 60.0) * (0.015 + (1.0 - casualty.breath) * 0.05)
-	var turn := Basis.from_euler(Vector3(-bow + _jerk.z * 1.4 - pant, _jerk.x * 0.9, -_jerk.x * 1.1))
+	var can_breathe := breath_fx and not casualty.dead and not casualty.body.arrested and vitals.breaths >= 1.0
+	var pant := sin(_clock * TAU * vitals.breaths / 60.0) * (0.015 + (1.0 - casualty.breath) * 0.05) if can_breathe else 0.0
+	var choke_bob := pow(maxf(0.0, sin(_clock * 7.5 + sin(_clock * 2.3) * 1.4)), 2.0) * 0.10 if is_choking() else 0.0
+	var turn := Basis.from_euler(Vector3(-bow + _jerk.z * 1.4 - pant - choke_bob * 0.4, _jerk.x * 0.9, -_jerk.x * 1.1))
 	var arms := {}
 	for b in [L_HAND, R_HAND]:
 		arms[b] = [_at[b], _turned[b]]
-	_at[HIPS] += _jerk * 0.25 + sway - Vector3(0.0, bow * 0.08, 0.0) + shake
+	_at[HIPS] += _jerk * 0.25 + sway - Vector3(0.0, bow * 0.08 + (1.0 - load_sup) * 0.12, 0.0) + shake
 	var was := _turned[HIPS]
 	_turned[SPINE] = was * Basis.IDENTITY.slerp(turn, 0.5)
 	_joint(SPINE, _turned[SPINE])
 	_joint(CHEST, was * turn)
-	_joint(NECK, was * turn * Basis(Vector3.RIGHT, -bow * 0.3))
-	_joint(HEAD, was * turn * Basis(Vector3.RIGHT, -bow * 0.6 + _jerk.z))
+	_joint(NECK, was * turn * Basis(Vector3.RIGHT, -bow * 0.3 - choke_bob))
+	_joint(HEAD, was * turn * Basis(Vector3.RIGHT, -bow * 0.6 + _jerk.z + choke_bob * 0.8))
 	for b in [L_SHOULDER, R_SHOULDER, L_ARM, R_ARM]:
 		_joint(b, _turned[CHEST])
 	var hurt_leg := 0.0
 	for w in casualty.wounds:
 		if MedCasualty.zone(w["part"]) == "leg" and not MedCasualty.repaired(w):
 			hurt_leg = -1.0 if String(w["part"]).ends_with("_l") else 1.0
-	if hurt_leg != 0.0: # down and over onto the good one, dipping at each breath
-		_at[HIPS] += Vector3(-hurt_leg * 0.06, -0.07 - absf(sin(_clock * 2.2)) * 0.02, 0.0)
+	if hurt_leg != 0.0 or load_sup < 0.95: # down and over onto the good side, dipping with reduced load support
+		var shift := -hurt_leg * (0.06 + (1.0 - load_sup) * 0.05)
+		_at[HIPS] += Vector3(shift, -0.07 - (1.0 - load_sup) * 0.06 - absf(sin(_clock * 2.2)) * 0.02, 0.0)
 		for b in [SPINE, CHEST, NECK, HEAD, L_SHOULDER, R_SHOULDER, L_ARM, R_ARM]:
 			_joint(b, _turned[b])
 	# Feet stay where they are
@@ -288,8 +309,10 @@ func _react(awake: bool) -> void:
 		_reach(thigh, foot, Vector3(side * 0.16, 0.1, -1.0), foot_turn)
 	var clutch := awake and not sore.is_empty() and (pain > 0.12 or MedCasualty.kind(sore) != MedCasualty.Kind.FLESH)
 	var into := global_transform.affine_inverse()
-	for upper in [L_ARM, R_ARM]:
-		var side := -1.0 if upper == L_ARM else 1.0
+	var smooth := 1.0 - exp(-delta * 7.5)
+	for n in range(2):
+		var upper := L_ARM if n == 0 else R_ARM
+		var side := -1.0 if n == 0 else 1.0
 		var goal: Vector3 = arms[upper + 2][0] + _jerk * 0.3 + shake
 		if _unarmed: # nothing to hold: the arms hang, or one goes to the bad leg
 			goal = _at[upper] + Vector3(side * 0.06, -0.60, -0.04)
@@ -300,12 +323,19 @@ func _react(awake: bool) -> void:
 			var own_arm: bool = sore["part"].ends_with("_l" if upper == L_ARM else "_r") and MedCasualty.zone(sore["part"]) == "arm"
 			if not own_arm:
 				goal = at_wound + Vector3(side * 0.05, 0.0, -0.07)
+		if not _stand_hand_init:
+			_stand_hand[n] = arms[upper + 2][0]
+		if clutch or _unarmed:
+			_stand_hand[n] = _stand_hand[n].lerp(goal, smooth)
+		else:
+			_stand_hand[n] = goal
 		var pole := _turned[CHEST] * Vector3(side * 0.7, -0.7, 0.2)
 		if clutch or _unarmed:
-			_clear_arm(upper, goal, pole)
+			_clear_arm(upper, _stand_hand[n], pole)
 		else:
-			_reach(upper, goal, pole, arms[upper + 2][1])
+			_reach(upper, _stand_hand[n], pole, arms[upper + 2][1])
 			_limit_shoulder(upper)
+	_stand_hand_init = true
 	_show()
 	_gun.visible = _gun.visible and not clutch and not _unarmed
 
@@ -402,13 +432,15 @@ func _lying() -> String:
 
 ## What his muscles can do just now, 0 to 1: awake, and supplied with oxygen (MedPhysiology).
 func strength() -> float:
-	if casualty.dead or vitals.mind >= MedVitals.Mind.UNRESPONSIVE:
+	if casualty.dead or vitals.mind >= MedVitals.Mind.PAIN_ONLY:
 		return 0.0
-	var awake: float = [1.0, 0.6, 0.3][vitals.mind]
+	var awake: float = [1.0, 0.6][vitals.mind]
 	return awake * casualty.body.capacity()
 
 func _on_the_ground(delta: float, awake: bool) -> void:
 	_read_body()
+	var lie := _lying()
+	casualty.airway_obstructed = not casualty.dead and not casualty.body.arrested and vitals.mind >= MedVitals.Mind.PAIN_ONLY and lie == "back"
 	var sore := _sore()
 	_sore_now = sore
 	var zone := "" if sore.is_empty() else MedCasualty.zone(sore["part"])
@@ -417,12 +449,13 @@ func _on_the_ground(delta: float, awake: bool) -> void:
 		side = -1.0 if String(sore["part"]).ends_with("_l") else 1.0
 	_feel = {
 		"pain": _pain(), "strength": strength(), "breaths": vitals.breaths,
-		"air": casualty.breath, "zone": zone, "side": side, "part": "" if sore.is_empty() else String(sore["part"]), "awake": awake and not casualty.dead, "dead": casualty.dead,
+		"air": casualty.breath, "zone": zone, "side": side, "part": "" if sore.is_empty() else String(sore["part"]),
+		"awake": awake and not casualty.dead, "dead": casualty.dead, "arrested": casualty.body.arrested,
+		"breath_fx": breath_fx, "choking": is_choking(),
 		"brain": not casualty.dead and casualty.wounds.any(func(w: Dictionary) -> bool: return "brain" in w["organs"]),
 	}
 	_fallen_for += delta
 	_dead_for = _dead_for + delta if casualty.dead else 0.0
-	var lie := _lying()
 	var floor_y := _floor_y()
 	if may_rise and _fallen_for > 2.0:
 		var arms := _limbs()
@@ -469,9 +502,20 @@ func _move() -> void:
 ## in the flesh hurts to use.
 func _limbs() -> PackedFloat32Array:
 	var out := PackedFloat32Array([1.0, 1.0, 1.0, 1.0])
+	if casualty.plegia == "tetra":
+		return PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	if casualty.plegia == "para":
+		out[2] = 0.0
+		out[3] = 0.0
 	for w in casualty.wounds:
+		if MedCasualty.repaired(w):
+			continue
+		if w["bone"] and w["part"] in ["lower_torso", "groin"]:
+			out[2] = minf(out[2], 0.20)
+			out[3] = minf(out[3], 0.20)
+			continue
 		var zone := MedCasualty.zone(w["part"])
-		if MedCasualty.repaired(w) or zone not in ["arm", "leg"]:
+		if zone not in ["arm", "leg"]:
 			continue
 		var i := (0 if zone == "arm" else 2) + (0 if String(w["part"]).ends_with("_l") else 1)
 		out[i] = minf(out[i], 0.25 if w["bone"] else 1.0 - 0.35 * _pain())
@@ -486,14 +530,15 @@ func _muscles(dt: float, sore: Dictionary) -> void:
 	var neck := Vector3(-m.shown(PainMotion.NECK_F), m.shown(PainMotion.NECK_T), m.shown(PainMotion.NECK_L)) * (PI / 180.0)
 	phys.want["chest"] = Quaternion.from_euler(trunk)
 	phys.want["head"] = Quaternion.from_euler(neck)
-	for side in ["l", "r"]:
-		var at := PainMotion.L_FLEX if side == "l" else PainMotion.R_FLEX
-		var s := -1.0 if side == "l" else 1.0
-		_leg_want(side, m.shown(at), m.shown(at + 1), m.shown(at + 2), m.shown(at + 3), m.shown(at + 4))
-	for n in range(2):
-		var goal := _hand_goal(n, m.hands[n], sore, _floor_y())
-		var out := _turned[CHEST] * Vector3(-0.8 if n == 0 else 0.8, -0.5, 0.25)
-		_arm_want(n, goal, out, dt, 25.0 + 90.0 * m.effort)
+	if casualty.plegia.is_empty():
+		for side in ["l", "r"]:
+			var at := PainMotion.L_FLEX if side == "l" else PainMotion.R_FLEX
+			_leg_want(side, m.shown(at), m.shown(at + 1), m.shown(at + 2), m.shown(at + 3), m.shown(at + 4))
+	if casualty.plegia != "tetra":
+		for n in range(2):
+			var goal := _hand_goal(n, m.hands[n], sore, _floor_y())
+			var out := _turned[CHEST] * Vector3(-0.8 if n == 0 else 0.8, -0.5, 0.25)
+			_arm_want(n, goal, out, dt, 25.0 + 90.0 * m.effort)
 
 	var limbs := 0.0
 	var core := 0.0
@@ -504,6 +549,12 @@ func _muscles(dt: float, sore: Dictionary) -> void:
 		limbs = force * (0.22 if m.doing == "rest" else 0.30 + 0.55 * m.effort) # resting, he lets go
 		core = force * 0.6
 	_tone(limbs, core)
+	if not casualty.plegia.is_empty():
+		for leg_part in ["thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r"]:
+			phys.stiff[leg_part] = 0.0
+		if casualty.plegia == "tetra":
+			for arm_part in ["uarm_l", "farm_l", "uarm_r", "farm_r"]:
+				phys.stiff[arm_part] = 0.0
 	if awake and _fallen_for < 1.4:
 		_brace(force)
 

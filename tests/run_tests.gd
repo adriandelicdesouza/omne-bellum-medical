@@ -462,6 +462,113 @@ func _cardiac() -> void:
 	_run(gsw_heart, 3.0)
 	_check(not gsw_heart.dead and gsw_heart.body.output > 0.5 and gsw_heart.body.red < gsw_heart.body.full, "heart continues pumping and losing blood for seconds after impact")
 
+	# 11. Pulse oximetry & perfusion index: flat pleth never shows a stale SpO2 reading
+	var ox := MedCasualty.new(2)
+	var ov := MedVitals.new()
+	var mon := PatientMonitor.new()
+	mon.vitals = ov
+	mon.sound = false
+	var spo2_report := []
+	for stage in ["baseline", "shock_45pct", "arrest_no_cpr", "cpr_active"]:
+		match stage:
+			"baseline":
+				_run(ox, 2.0)
+			"shock_45pct":
+				ox.body.volume = ox.body.full * 0.55
+				ox.body.red = ox.body.volume
+				_run(ox, 15.0)
+			"arrest_no_cpr":
+				ox.body.arrested = true
+				ox.body.rhythm = MedPhysiology.Rhythm.PEA
+				ox.body.heart = 38.0
+				_run(ox, 5.0)
+			"cpr_active":
+				ox.treat("compressions")
+				_run(ox, 3.0)
+		for _i in range(50):
+			ov.step(ox, 0.1)
+			mon.advance(0.1)
+		var peak_pleth := 0.0
+		for k in range(40):
+			var idx := (mon._head - 1 - k + PatientMonitor.POINTS) % PatientMonitor.POINTS
+			peak_pleth = maxf(peak_pleth, mon._traces[1][idx])
+		spo2_report.append({
+			"stage": stage,
+			"hr": roundi(ov.heart),
+			"bp": "%d/%d" % [roundi(ov.systolic), roundi(ov.diastolic)],
+			"pi": snappedf(ov.perfusion, 0.01),
+			"spo2_valid": ov.spo2_valid,
+			"spo2": roundi(ov.oxygen) if ov.spo2_valid else null,
+			"pleth_peak": snappedf(peak_pleth, 0.01),
+		})
+		if stage == "baseline":
+			_check(ov.spo2_valid and peak_pleth > 0.5, "baseline has strong pleth wave and valid SpO2")
+		elif stage == "shock_45pct":
+			_check(ov.perfusion < 0.5 and peak_pleth < 0.5, "hypovolemic shock reduces perfusion index and pleth amplitude")
+		elif stage == "arrest_no_cpr":
+			_check(not ov.spo2_valid and peak_pleth < 0.01, "pulseless arrest flattens pleth and invalidates SpO2 (no stale 93%%)")
+		elif stage == "cpr_active":
+			_check(ov.spo2_valid and peak_pleth > 0.05, "CPR restores pulsatile pleth waveform")
+	print("STRUCTURED_SPO2_REPORT: " + JSON.stringify(spo2_report))
+	mon.free()
+
+	# 12. Orthopedic load support & spinal cord plegia
+	var leg_c := _shot_in("thigh_l", false, [])
+	_check(MedVitals.load_support(leg_c) < 0.8 and MedVitals.load_support(leg_c) > 0.35, "single leg flesh wound compromises load support without total collapse")
+	var pelvis_c := MedCasualty.new(2)
+	pelvis_c.add_path([{"part": "lower_torso", "deposit_j": 300.0, "depth": 0.1, "bone": true, "cut": false, "organs": [], "exit": true}])
+	_check(MedVitals.load_support(pelvis_c) == 0.0 and not MedVitals.can_stand(pelvis_c), "pelvic fracture drops load support to 0 and prevents standing")
+	var spine_c := MedCasualty.new(2)
+	spine_c.add_path([{"part": "lower_torso", "deposit_j": 200.0, "depth": 0.1, "bone": true, "cut": false, "organs": ["spine"], "exit": true}])
+	var sv := MedVitals.new()
+	sv.step(spine_c, 0.5)
+	_check(spine_c.plegia == "para" and not MedVitals.can_stand(spine_c) and sv.words(spine_c) == "\"I can't feel my legs!\"", "spinal cord hit causes paraplegia")
+
+	# 13. Respiratory motion arrest fix, hypoxia LOC thresholds, and BreathAudio
+	var pm := PainMotion.new()
+	var feel := {"pain": 0.2, "strength": 0.8, "breaths": 16.0, "air": 0.9, "zone": "", "side": 1.0,
+		"part": "", "awake": true, "dead": false, "arrested": false, "breath_fx": true, "choking": false, "brain": false}
+	for _i in range(20):
+		pm.step(0.05, feel)
+	_check(pm.breath_in > 0.0, "living casualty has active breath_in motion")
+	feel["arrested"] = true
+	feel["awake"] = false
+	for _i in range(30):
+		pm.step(0.05, feel)
+	_check(pm.breath_in == 0.0, "arrested casualty stops visual breath_in motion")
+	var hyp_c := MedCasualty.new(2)
+	hyp_c.body.brain = 0.78
+	_check(MedVitals.mind_of(hyp_c) == MedVitals.Mind.CONFUSED, "brain < 0.85 (~79% SpO2) causes CONFUSED")
+	hyp_c.body.brain = 0.60
+	_check(MedVitals.mind_of(hyp_c) == MedVitals.Mind.PAIN_ONLY, "brain < 0.65 (~60% SpO2) causes PAIN_ONLY / collapse")
+	hyp_c.body.brain = 0.40
+	_check(MedVitals.mind_of(hyp_c) == MedVitals.Mind.UNRESPONSIVE, "brain < 0.45 (~42% SpO2) causes UNRESPONSIVE / LOC")
+	var ba := BreathAudio.new()
+	ba._ready()
+	_check(ba._inhale_wav != null and ba._wheeze_wav != null and ba._choke_wav != null, "BreathAudio synthesizes all respiratory WAV streams")
+	ba.free()
+
+	# 14. AVPU overhaul: shock decoupling, hysteresis, morphine sedation, supine airway obstruction
+	var shk_c := MedCasualty.new(2)
+	shk_c.shock = 1.4
+	_check(shk_c.condition() == MedCasualty.DOWN and MedVitals.mind_of(shk_c) == MedVitals.Mind.ALERT, "severe pain shock knocks casualty down without forcing UNRESPONSIVE coma")
+	var hys_c := MedCasualty.new(2)
+	hys_c.body.brain = 0.60
+	_check(MedVitals.mind_of(hys_c, MedVitals.Mind.ALERT) == MedVitals.Mind.PAIN_ONLY, "brain 0.60 drops into PAIN_ONLY")
+	hys_c.body.brain = 0.67
+	_check(MedVitals.mind_of(hys_c, MedVitals.Mind.PAIN_ONLY) == MedVitals.Mind.PAIN_ONLY, "hysteresis holds PAIN_ONLY at 0.67 until >= 0.70")
+	hys_c.body.brain = 0.72
+	_check(MedVitals.mind_of(hys_c, MedVitals.Mind.PAIN_ONLY) == MedVitals.Mind.CONFUSED, "wakes from PAIN_ONLY to CONFUSED above 0.70")
+	var mor_c := MedCasualty.new(2)
+	mor_c._dose()
+	mor_c._dose()
+	_check(mor_c.sedation > 0.5 and mor_c.shock < 0.5, "second morphine dose adds CNS sedation rather than fake pain shock")
+	var air_c := MedCasualty.new(2)
+	air_c.airway_obstructed = true
+	var breath_before := air_c.breath
+	air_c.step(2.0)
+	_check(air_c.breath < breath_before, "supine airway obstruction reduces breath capacity")
+
 ## A shot square to the chest at his front, with this kit on.
 func _chest_shot(arm_id: String, range_m: float, kit: String, worn: Array = []) -> Dictionary:
 	var at: PackedVector3Array = _poses()[0]
